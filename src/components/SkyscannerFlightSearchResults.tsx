@@ -9,11 +9,9 @@ import {
   Check,
   ChevronDown,
   SlidersHorizontal,
-  Bell,
   RotateCcw,
   Sparkles,
   Leaf,
-  ThumbsUp,
   Zap,
   Sun,
   Moon,
@@ -21,7 +19,6 @@ import {
   Wifi,
   Armchair,
   Info,
-  TrendingDown,
   ShieldCheck,
   ExternalLink,
   ChevronUp,
@@ -50,11 +47,10 @@ import {
 } from '../utils/internationalFlightRoutes';
 import {
   classifyFlightBaggage,
-  countFlightsByFareMode,
-  FlightFareToggleMode,
-  matchesFareToggleMode,
   matchesSidebarBaggageFilters,
 } from '../utils/flightResultsFilterUtils';
+import { FlightOffersSlideshow } from './FlightOffersSlideshow';
+import { FlightRightVerticalAds } from './FlightRightVerticalAds';
 
 export interface SkyscannerFlight {
   id: string;
@@ -643,8 +639,6 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
   ]);
   const [greenerOnly, setGreenerOnly] = useState<boolean>(false);
   const [selectedBaggage, setSelectedBaggage] = useState<string[]>([]);
-  const [fareToggleMode, setFareToggleMode] = useState<FlightFareToggleMode>('all');
-  const [priceAlertsActive, setPriceAlertsActive] = useState<boolean>(false);
 
   // Sorting
   const [sortBy, setSortBy] = useState<'best' | 'cheapest' | 'fastest' | 'departure'>('cheapest');
@@ -895,9 +889,6 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
       return true;
     });
 
-    // Apply visual Baggage-only / Full fare toggle
-    list = list.filter((fl) => matchesFareToggleMode(fl.baggage, fareToggleMode));
-
     // Sorting
     return list.sort((a, b) => {
       if (sortBy === 'cheapest') return a.priceInr - b.priceInr;
@@ -911,39 +902,7 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
       }
       return a.priceInr - b.priceInr;
     });
-  }, [liveFlights, appliedDirectOnly, selectedStops, selectedAirlines, greenerOnly, selectedBaggage, fareToggleMode, selectedDepTimes, sortBy]);
-
-  // Counts for Baggage-only / Full fare visual toggle (before fareToggleMode is applied)
-  const fareModeCounts = useMemo(() => {
-    const activeFlightPool = liveFlights && liveFlights.length > 0 ? liveFlights : SKY_FLIGHT_CATALOG;
-    const sidebarAirlines = ['British Airways', 'Virgin Atlantic', 'Delta Air Lines', 'Norse Atlantic', 'Emirates', 'Lufthansa', 'IndiGo', 'Air India', 'Vistara', 'Akasa Air', 'SpiceJet'];
-    const baseList = activeFlightPool.filter((fl) => {
-      if (appliedDirectOnly && fl.stops !== 'Direct') return false;
-      if (selectedStops.length > 0) {
-        const isDir = fl.stops === 'Direct';
-        const isOne = fl.stops.includes('1 stop');
-        const isTwo = fl.stopsCount >= 2;
-        if (!(selectedStops.includes('direct') && isDir) && !(selectedStops.includes('1-stop') && isOne) && !(selectedStops.includes('2-stops') && isTwo)) {
-          return false;
-        }
-      }
-      if (selectedAirlines.length === 0) return false;
-      if (sidebarAirlines.includes(fl.airline) && !selectedAirlines.includes(fl.airline)) return false;
-      if (greenerOnly && !fl.co2Eco) return false;
-      if (!matchesSidebarBaggageFilters(fl.baggage, selectedBaggage)) return false;
-      if (selectedDepTimes.length > 0) {
-        const hour = parseInt(fl.depTime.split(':')[0], 10);
-        const isMorning = hour >= 6 && hour < 12;
-        const isAfternoon = hour >= 12 && hour < 18;
-        const isEvening = hour >= 18 || hour < 6;
-        if (!(selectedDepTimes.includes('morning') && isMorning) && !(selectedDepTimes.includes('afternoon') && isAfternoon) && !(selectedDepTimes.includes('evening') && isEvening)) {
-          return false;
-        }
-      }
-      return true;
-    });
-    return countFlightsByFareMode(baseList);
-  }, [liveFlights, appliedDirectOnly, selectedStops, selectedAirlines, greenerOnly, selectedBaggage, selectedDepTimes]);
+  }, [liveFlights, appliedDirectOnly, selectedStops, selectedAirlines, greenerOnly, selectedBaggage, selectedDepTimes, sortBy]);
 
   // Handlers
   const handleResetFilters = () => {
@@ -952,7 +911,6 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
     setSelectedStops(['direct', '1-stop']);
     setSelectedDepTimes([]);
     setSelectedBaggage([]);
-    setFareToggleMode('all');
     setSelectedAirlines([
       'British Airways',
       'Virgin Atlantic',
@@ -1463,44 +1421,16 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
       </section>
 
       {/* ===================================================================
-          2. TWO-COLUMN CONTENT AREA (Sidebar Filters + Skyscanner Results)
+          2. THREE-COLUMN CONTENT AREA (Filters + Results + Vertical Ads)
       =================================================================== */}
       <main className="w-full px-3 sm:px-5 lg:px-6 py-5">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-[245px_minmax(0,1fr)_210px] xl:grid-cols-[270px_minmax(0,1fr)_240px] gap-4 xl:gap-5 items-start">
           {/* ===============================================================
               LEFT COLUMN: FILTERS SIDEBAR (OPEN ON GREY PAGE - NO BOX)
           =============================================================== */}
-          <aside className="lg:col-span-3 space-y-5">
-            {/* Price Alerts Card */}
-            <div className="rounded-2xl border border-slate-200/90 p-4 space-y-2.5 bg-white shadow-2xs">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-blue-600/10 text-blue-700 flex items-center justify-center">
-                    <Bell className="w-4 h-4" />
-                  </div>
-                  <h4 className="font-bold text-sm text-slate-900">Get Price Alerts</h4>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={priceAlertsActive}
-                    onChange={(e) => {
-                      setPriceAlertsActive(e.target.checked);
-                      if (e.target.checked) {
-                        onNotify('Price Alert Active', `We will notify you when fares drop for ${appliedFromCity.code} → ${appliedToCity.code}`, 'success');
-                      }
-                    }}
-                    className="sr-only peer"
-                  />
-                  <div className="w-10 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-400 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
-                </label>
-              </div>
-              <p className="text-xs text-slate-600 leading-snug">Instant updates when fares change.</p>
-              <div className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
-                <TrendingDown className="w-3.5 h-3.5" />
-                <span>Prices are {formatPrice(450, currency)} lower than usual</span>
-              </div>
-            </div>
+          <aside className="space-y-5 min-w-0">
+            {/* Hotel & Flight Advertisement Slideshow */}
+            <FlightOffersSlideshow onNotify={onNotify} />
 
             {/* Sidebar Controls (Cleanly on grey background, no "Filters" heading or box) */}
             <div className="space-y-5 px-1">
@@ -1661,9 +1591,6 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                               setSelectedBaggage(selectedBaggage.filter((x) => x !== bag.id));
                             } else {
                               setSelectedBaggage([...selectedBaggage, bag.id]);
-                              if (bag.id === 'checked' && fareToggleMode === 'baggage-only') {
-                                setFareToggleMode('all');
-                              }
                             }
                           }}
                           className="w-4 h-4 rounded text-blue-600 accent-blue-600 cursor-pointer"
@@ -1700,10 +1627,10 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
           </aside>
 
           {/* ===============================================================
-              RIGHT COLUMN: RESULTS, TABS & FLIGHT CARDS
+              CENTER COLUMN: RESULTS, TABS & FLIGHT CARDS
           =============================================================== */}
-          <div className="lg:col-span-9 space-y-4">
-            {/* Results Header: Count, Fare/Baggage Visual Toggle & Sort Dropdown */}
+          <div className="min-w-0 space-y-4">
+            {/* Results Header: Count & Sort Dropdown */}
             <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
               <div>
                 Showing <strong className="text-slate-900">{filteredFlights.length} flights</strong> from{' '}
@@ -1712,64 +1639,6 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                {/* Visual Toggle: All fares / Baggage-only / Full fare */}
-                <div
-                  role="group"
-                  aria-label="Filter flights by baggage fare type"
-                  data-testid="fare-baggage-toggle"
-                  className="inline-flex items-center rounded-xl bg-white border border-slate-200/90 p-1 shadow-2xs"
-                >
-                  <button
-                    type="button"
-                    aria-pressed={fareToggleMode === 'all'}
-                    onClick={() => setFareToggleMode('all')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                      fareToggleMode === 'all'
-                        ? 'bg-[#05203c] text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                    }`}
-                  >
-                    All fares ({fareModeCounts.all})
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={fareToggleMode === 'baggage-only'}
-                    title="Cabin or underseat baggage only (excludes default checked baggage)"
-                    onClick={() => {
-                      const nextMode = fareToggleMode === 'baggage-only' ? 'all' : 'baggage-only';
-                      setFareToggleMode(nextMode);
-                      if (nextMode === 'baggage-only') {
-                        setSelectedBaggage((prev) => prev.filter((item) => item !== 'checked'));
-                      }
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                      fareToggleMode === 'baggage-only'
-                        ? 'bg-[#05203c] text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                    }`}
-                  >
-                    <Briefcase className="w-3.5 h-3.5 shrink-0" />
-                    <span>Baggage-only ({fareModeCounts.baggageOnly})</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={fareToggleMode === 'full-fare'}
-                    title="Full fare options that include checked baggage by default"
-                    onClick={() => {
-                      const nextMode = fareToggleMode === 'full-fare' ? 'all' : 'full-fare';
-                      setFareToggleMode(nextMode);
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                      fareToggleMode === 'full-fare'
-                        ? 'bg-[#05203c] text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                    }`}
-                  >
-                    <Luggage className="w-3.5 h-3.5 shrink-0" />
-                    <span>Full fare ({fareModeCounts.fullFare})</span>
-                  </button>
-                </div>
-
                 <div className="relative">
                   <button
                     type="button"
@@ -1781,14 +1650,14 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                     {sortBy === 'cheapest'
                       ? 'Cheapest First'
                       : sortBy === 'best'
-                      ? 'Best Balanced'
+                      ? 'Recommended'
                       : sortBy === 'fastest'
                       ? 'Fastest Route'
                       : 'Earliest Departure'}
                   </span>
                   <ChevronDown
                     className={`w-3.5 h-3.5 text-slate-500 transition-transform duration-150 ${
-                      openSortDropdown ? 'rotate-180 text-blue-600' : ''
+                      openSortDropdown ? 'rotate-180 text-slate-800' : ''
                     }`}
                   />
                 </button>
@@ -1802,7 +1671,7 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                     <div className="absolute right-0 top-full mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-40 animate-in fade-in">
                       {[
                         { id: 'cheapest' as const, label: 'Cheapest First' },
-                        { id: 'best' as const, label: 'Best Balanced' },
+                        { id: 'best' as const, label: 'Recommended' },
                         { id: 'fastest' as const, label: 'Fastest Route' },
                         { id: 'departure' as const, label: 'Earliest Departure' },
                       ].map((opt) => {
@@ -1833,26 +1702,25 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
               </div>
             </div>
 
-            {/* Top 3 Summary Cards (Best / Cheapest / Fastest) */}
+            {/* Top 3 Summary Cards (Recommended / Cheapest / Fastest) */}
             <div className="grid grid-cols-3 gap-3">
-              {/* Best */}
+              {/* Recommended */}
               <button
                 type="button"
                 onClick={() => setSortBy('best')}
                 className={`p-3 sm:p-4 rounded-2xl text-left border transition-all cursor-pointer ${
                   sortBy === 'best'
-                    ? 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/20 shadow-xs'
+                    ? 'bg-[#b8cadc] border-[#7b93ab] ring-1 ring-[#7b93ab]/40 shadow-xs'
                     : 'bg-white border-slate-200/90 hover:border-slate-300'
                 }`}
               >
-                <div className="flex items-center gap-1.5 text-xs font-bold text-blue-700">
-                  <ThumbsUp className="w-3.5 h-3.5" />
-                  <span>Best</span>
+                <div className={`text-xs font-bold ${sortBy === 'best' ? 'text-slate-900' : 'text-slate-700'}`}>
+                  Recommended
                 </div>
                 <div className="font-price font-medium text-base sm:text-xl text-slate-950 mt-1">
                   {formatPrice(summaryMetrics.best.price, currency)}
                 </div>
-                <div className="text-[11px] text-slate-500 font-medium">
+                <div className={`text-[11px] font-medium ${sortBy === 'best' ? 'text-slate-700' : 'text-slate-500'}`}>
                   {summaryMetrics.best.duration}
                 </div>
               </button>
@@ -1863,15 +1731,17 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                 onClick={() => setSortBy('cheapest')}
                 className={`p-3 sm:p-4 rounded-2xl text-left border transition-all cursor-pointer ${
                   sortBy === 'cheapest'
-                    ? 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/20 shadow-xs'
+                    ? 'bg-[#b8cadc] border-[#7b93ab] ring-1 ring-[#7b93ab]/40 shadow-xs'
                     : 'bg-white border-slate-200/90 hover:border-slate-300'
                 }`}
               >
-                <div className="text-xs font-bold text-slate-700">Cheapest</div>
+                <div className={`text-xs font-bold ${sortBy === 'cheapest' ? 'text-slate-900' : 'text-slate-700'}`}>
+                  Cheapest
+                </div>
                 <div className="font-price font-medium text-base sm:text-xl text-slate-950 mt-1">
                   {formatPrice(summaryMetrics.cheapest.price, currency)}
                 </div>
-                <div className="text-[11px] text-slate-500 font-medium">
+                <div className={`text-[11px] font-medium ${sortBy === 'cheapest' ? 'text-slate-700' : 'text-slate-500'}`}>
                   {summaryMetrics.cheapest.duration}
                 </div>
               </button>
@@ -1882,15 +1752,17 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                 onClick={() => setSortBy('fastest')}
                 className={`p-3 sm:p-4 rounded-2xl text-left border transition-all cursor-pointer ${
                   sortBy === 'fastest'
-                    ? 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/20 shadow-xs'
+                    ? 'bg-[#b8cadc] border-[#7b93ab] ring-1 ring-[#7b93ab]/40 shadow-xs'
                     : 'bg-white border-slate-200/90 hover:border-slate-300'
                 }`}
               >
-                <div className="text-xs font-bold text-slate-700">Fastest</div>
+                <div className={`text-xs font-bold ${sortBy === 'fastest' ? 'text-slate-900' : 'text-slate-700'}`}>
+                  Fastest
+                </div>
                 <div className="font-price font-medium text-base sm:text-xl text-slate-950 mt-1">
                   {formatPrice(summaryMetrics.fastest.price, currency)}
                 </div>
-                <div className="text-[11px] text-slate-500 font-medium">
+                <div className={`text-[11px] font-medium ${sortBy === 'fastest' ? 'text-slate-700' : 'text-slate-500'}`}>
                   {summaryMetrics.fastest.duration}
                 </div>
               </button>
@@ -1922,7 +1794,7 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                           <div className="h-3 w-10 hotel-skeleton-shimmer rounded ml-auto" />
                         </div>
                       </div>
-                      <div className="md:w-[310px] lg:w-[335px] flex items-center justify-between md:justify-end gap-5 md:border-l border-slate-100 md:pl-7">
+                      <div className="md:w-[245px] xl:w-[270px] flex items-center justify-between md:justify-end gap-4 md:border-l border-slate-100 md:pl-5 xl:pl-6">
                         <div className="space-y-2">
                           <div className="h-7 w-24 hotel-skeleton-shimmer rounded" />
                           <div className="h-3 w-28 hotel-skeleton-shimmer rounded" />
@@ -1971,31 +1843,35 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                     <div
                       key={flight.id}
                       data-testid={`flight-result-card-${flight.id}`}
-                      className="bg-white rounded-2xl border border-slate-200/90 px-5 py-5 sm:px-7 sm:py-6 shadow-xs hover:shadow-md transition-shadow relative"
+                      className="bg-white rounded-2xl border border-slate-200/90 px-5 pt-3.5 pb-5 sm:px-7 sm:pt-4 sm:pb-5 shadow-xs hover:shadow-md transition-shadow relative"
                     >
-                      {/* Main Flight Layout: Left Flight Tracks + Right Price CTA */}
-                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-5 md:gap-7">
-                        {/* Left Side: Airline Heading + Legs Container */}
-                        <div className="flex-1 min-w-0">
-                          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                            <div className="text-sm font-bold text-slate-800 tracking-tight">
-                              {airlineHeading}
-                            </div>
-                            <span
-                              data-testid={`flight-baggage-badge-${flight.id}`}
-                              className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
-                                baggageInfo.hasCheckedBag ? 'text-emerald-700' : 'text-slate-500'
-                              }`}
-                            >
-                              {baggageInfo.hasCheckedBag ? (
-                                <Luggage className="w-3.5 h-3.5 shrink-0" />
-                              ) : (
-                                <Briefcase className="w-3.5 h-3.5 shrink-0" />
-                              )}
-                              <span>{baggageInfo.badgeLabel}</span>
-                            </span>
+                      {/* Top Row: Airline Name (higher, smaller, lighter) & Baggage Info */}
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 md:gap-5 xl:gap-6 mb-2.5">
+                        <div className="flex-1 min-w-0 flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-xs font-medium text-slate-700 tracking-tight leading-tight">
+                            {airlineHeading}
                           </div>
+                          <span
+                            data-testid={`flight-baggage-badge-${flight.id}`}
+                            className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
+                              baggageInfo.hasCheckedBag ? 'text-emerald-700' : 'text-slate-500'
+                            }`}
+                          >
+                            {baggageInfo.hasCheckedBag ? (
+                              <Luggage className="w-3.5 h-3.5 shrink-0" />
+                            ) : (
+                              <Briefcase className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>{baggageInfo.badgeLabel}</span>
+                          </span>
+                        </div>
+                        <div className="hidden md:block md:w-[245px] xl:w-[270px] shrink-0" />
+                      </div>
 
+                      {/* Main Flight Layout: Left Logo + Timings aligned horizontally with Right Price + CTA */}
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 md:gap-5 xl:gap-6">
+                        {/* Left Side: Legs Container */}
+                        <div className="flex-1 min-w-0">
                           <div className="space-y-4">
                             {/* Outbound Leg */}
                             <div className="flex items-center gap-4 sm:gap-5">
@@ -2127,7 +2003,7 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                         </div>
 
                         {/* Right Side: Price & "Select ->" Action */}
-                        <div className="md:w-[310px] lg:w-[335px] shrink-0 flex items-center justify-between md:justify-end gap-5 border-t md:border-t-0 md:border-l border-slate-100 pt-4 md:pt-0 md:pl-7">
+                        <div className="md:w-[245px] xl:w-[270px] shrink-0 flex items-center justify-between md:justify-end gap-4 border-t md:border-t-0 md:border-l border-slate-100 pt-4 md:pt-0 md:pl-5 xl:pl-6">
                           <div className="text-left md:text-right">
                             <div className="flex items-baseline gap-1 md:justify-end">
                               <span className="text-xs text-slate-400">From</span>
@@ -2135,11 +2011,8 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                                 {formatPrice(cardPrice * appliedTravellers, currency)}
                               </span>
                             </div>
-                            <div className="text-xs text-slate-500 font-medium mt-1.5">
-                              {appliedTravellers > 1 ? `Total for ${appliedTravellers} travelers` : 'Total for 1 traveler'}
-                              {appliedCabinClass && appliedCabinClass !== 'Economy' ? ` · ${appliedCabinClass}` : ''}
-                            </div>
-                            <div className="text-[11px] text-slate-400 mt-0.5">
+                            <div className="text-[11px] text-slate-400 mt-1">
+                              {appliedCabinClass && appliedCabinClass !== 'Economy' ? `${appliedCabinClass} · ` : ''}
                               {flight.providersCount} deals
                             </div>
                           </div>
@@ -2179,6 +2052,13 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
               Prices include estimated taxes and fees. Baggage may cost extra.
             </div>
           </div>
+
+          {/* ===============================================================
+              RIGHT COLUMN: VERTICAL VIDEO & PHOTO ADVERTISEMENT SLIDESHOW
+          =============================================================== */}
+          <aside className="min-w-0 space-y-4">
+            <FlightRightVerticalAds onNotify={onNotify} />
+          </aside>
         </div>
       </main>
     </div>
