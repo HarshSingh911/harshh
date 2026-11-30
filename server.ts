@@ -8,6 +8,13 @@ import {
   getRouteFlightEstimate,
   isInternationalAirportCode,
 } from './src/utils/internationalFlightRoutes';
+import {
+  sanitizeChatMessage,
+  buildGeminiChatHistory,
+  extractSafeGroundingSources,
+  classifyGeminiError,
+  SMILE_MODEL_ATTEMPTS,
+} from './src/utils/smileChatUtils';
 
 dotenv.config();
 
@@ -1808,528 +1815,129 @@ Respond ONLY with a JSON object:
 });
 
 // ============================================================================
-// 4. SMILE — TRIPYEHH'S PERSONAL AI TRAVEL ASSISTANT ENDPOINT
+// 4. SMILE — DIRECT GOOGLE GEMINI CHATBOT ENDPOINT
 // ============================================================================
-interface SmileAssistantRequest {
-  message: string;
-  conversationHistory?: Array<{ sender: 'user' | 'assistant'; text: string }>;
-  context?: {
-    activeCategory?: string;
-    fromCity?: string;
-    toCity?: string;
-    departureDate?: string;
-    travellers?: number;
-    currency?: string;
-  };
-}
+const SMILE_SYSTEM_INSTRUCTION = `You are a direct, helpful AI assistant powered by Google Gemini.
+Strict behavior rules:
+1. Answer ONLY what the user asked. Never add unsolicited suggestions, ads, travel booking pitches, extra commentary, or unrequested follow-up questions.
+2. Keep answers crisp, accurate, and directly to the point. For simple questions, reply in 1 to 3 clear sentences. Use short bullet points only when the user asks for a list, steps, or comparison.
+3. Never start with filler ("Sure!", "Great question!", "Hi there, I'm SMILE...") and never end with filler ("Let me know if you need anything else!", "Would you like me to...").
+4. Match the user's language naturally (English, Hindi, or Hinglish).
+5. Use Google Search grounding when the user asks for current, real-time, or factual information (such as live weather, advisories, news, or schedules), and report only the relevant facts.`;
 
-function parseTripIntent(message: string) {
-  const m = message.toLowerCase();
-  
-  // Category detection
-  let category = 'flights';
-  let isItinerary = false;
-  let isVisa = false;
-  let isHotel = false;
-  let isTrain = false;
-  let isBus = false;
-  let isCab = false;
-  let isHoliday = false;
-  let isExperience = false;
+async function runSmileGeminiChat(
+  message: string,
+  history: ReturnType<typeof buildGeminiChatHistory>,
+  activeKey: string
+) {
+  const client =
+    activeKey === apiKey
+      ? ai
+      : new GoogleGenAI({
+          apiKey: activeKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
+            },
+          },
+        });
 
-  if (m.includes('hotel') || m.includes('resort') || m.includes('villa') || m.includes('stay') || m.includes('homestay') || m.includes('room')) {
-    category = 'hotels';
-    isHotel = true;
-  } else if (m.includes('train') || m.includes('vande bharat') || m.includes('rajdhani') || m.includes('shatabdi') || m.includes('irctc')) {
-    category = 'trains';
-    isTrain = true;
-  } else if (m.includes('bus') || m.includes('volvo') || m.includes('sleeper')) {
-    category = 'buses';
-    isBus = true;
-  } else if (m.includes('cab') || m.includes('taxi') || m.includes('rental') || m.includes('chauffeur') || m.includes('car')) {
-    category = 'cabs';
-    isCab = true;
-  } else if (m.includes('itinerary') || m.includes('plan') || m.includes('day trip') || m.includes('days trip') || m.includes('day tour') || m.includes('5-day') || m.includes('3-day') || m.includes('4-day') || m.includes('7-day')) {
-    category = 'holidays';
-    isItinerary = true;
-  } else if (m.includes('package') || m.includes('holiday') || m.includes('honeymoon') || m.includes('vacation')) {
-    category = 'holidays';
-    isHoliday = true;
-  } else if (m.includes('visa') || m.includes('passport') || m.includes('entry requirement') || m.includes('evisa') || m.includes('embassy')) {
-    isVisa = true;
-  } else if (m.includes('activity') || m.includes('tour') || m.includes('attraction') || m.includes('sightseeing') || m.includes('safari') || m.includes('scuba') || m.includes('tickets')) {
-    category = 'experiences';
-    isExperience = true;
-  }
+  const unavailableModels = new Set<string>();
+  let lastError: unknown = null;
 
-  // City detection
-  let fromCode = 'DEL';
-  let fromCity = 'New Delhi';
-  let toCode = 'BOM';
-  let toCity = 'Mumbai';
+  for (const attempt of SMILE_MODEL_ATTEMPTS) {
+    if (unavailableModels.has(attempt.model)) {
+      continue;
+    }
 
-  if (m.includes('tokyo') || m.includes('japan')) {
-    toCode = 'HND';
-    toCity = 'Tokyo';
-  } else if (m.includes('dubai') || m.includes('uae')) {
-    toCode = 'DXB';
-    toCity = 'Dubai';
-  } else if (m.includes('bali') || m.includes('indonesia')) {
-    toCode = 'DPS';
-    toCity = 'Bali';
-  } else if (m.includes('mumbai') || m.includes('bombay')) {
-    toCode = 'BOM';
-    toCity = 'Mumbai';
-  } else if (m.includes('goa')) {
-    toCode = 'GOI';
-    toCity = 'Goa';
-  } else if (m.includes('singapore')) {
-    toCode = 'SIN';
-    toCity = 'Singapore';
-  } else if (m.includes('bangkok') || m.includes('thailand') || m.includes('phuket')) {
-    toCode = 'BKK';
-    toCity = 'Bangkok';
-  } else if (m.includes('paris') || m.includes('france')) {
-    toCode = 'CDG';
-    toCity = 'Paris';
-  } else if (m.includes('zurich') || m.includes('switzerland') || m.includes('swiss')) {
-    toCode = 'ZRH';
-    toCity = 'Zurich';
-  } else if (m.includes('london') || m.includes('uk')) {
-    toCode = 'LHR';
-    toCity = 'London';
-  } else if (m.includes('bangalore') || m.includes('bengaluru')) {
-    toCode = 'BLR';
-    toCity = 'Bengaluru';
-  }
+    try {
+      const config: {
+        systemInstruction: string;
+        tools?: Array<{ googleSearch: Record<string, never> }>;
+      } = {
+        systemInstruction: SMILE_SYSTEM_INSTRUCTION,
+      };
+      if (attempt.useSearch) {
+        config.tools = [{ googleSearch: {} }];
+      }
 
-  // Check explicit origin
-  if (m.includes('from mumbai') || m.includes('ex-mumbai')) {
-    fromCode = 'BOM';
-    fromCity = 'Mumbai';
-  } else if (m.includes('from bangalore') || m.includes('from bengaluru')) {
-    fromCode = 'BLR';
-    fromCity = 'Bengaluru';
-  } else if (m.includes('from delhi') || m.includes('from new delhi')) {
-    fromCode = 'DEL';
-    fromCity = 'New Delhi';
-  }
+      const chat = client.chats.create({
+        model: attempt.model,
+        history,
+        config,
+      });
 
-  // Prevent from === to
-  if (fromCode === toCode) {
-    if (toCode === 'DEL') {
-      toCode = 'BOM';
-      toCity = 'Mumbai';
-    } else {
-      fromCode = 'DEL';
-      fromCity = 'New Delhi';
+      const sendPromise = chat.sendMessage({ message });
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`Timeout on model ${attempt.model}`)), 25000)
+      );
+
+      const response = await Promise.race([sendPromise, timeoutPromise]);
+      const replyText =
+        response?.text?.trim() ||
+        response?.candidates?.[0]?.content?.parts
+          ?.map((p) => (typeof p.text === 'string' ? p.text : ''))
+          .join('')
+          .trim() ||
+        '';
+
+      if (!replyText) {
+        continue;
+      }
+
+      const groundingChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
+      const groundingSources = extractSafeGroundingSources(groundingChunks);
+
+      return {
+        reply: replyText,
+        groundingSources,
+      };
+    } catch (err) {
+      lastError = err;
+      const classified = classifyGeminiError(err);
+      console.warn(
+        `SMILE Gemini chat error on ${attempt.model} (search=${attempt.useSearch}):`,
+        (err as any)?.status || (err as any)?.code || (err as any)?.message || err
+      );
+
+      if (!classified.retryable) {
+        throw err;
+      }
+      if (classified.skipModel) {
+        unavailableModels.add(attempt.model);
+      }
     }
   }
 
-  // Weather & Advisory detection
-  const isWeather = m.includes('weather') || m.includes('temperature') || m.includes('barish') || m.includes('rain') || m.includes('mausam') || m.includes('climate') || m.includes('forecast');
-  const isAdvisory = m.includes('advisory') || m.includes('safe') || m.includes('safety') || m.includes('danger') || m.includes('warning') || m.includes('alert') || m.includes('strike') || m.includes('restriction');
-
-  return {
-    category,
-    isItinerary,
-    isVisa,
-    isHotel,
-    isTrain,
-    isBus,
-    isCab,
-    isHoliday,
-    isExperience,
-    isWeather,
-    isAdvisory,
-    fromCode,
-    fromCity,
-    toCode,
-    toCity,
-  };
-}
-
-function buildSmileOfflineFallback(message: string, intent: ReturnType<typeof parseTripIntent>) {
-  const m = message.toLowerCase();
-
-  // 0. Live Weather Query
-  if (intent.isWeather || m.includes('weather') || m.includes('mausam') || m.includes('temperature') || m.includes('barish')) {
-    const dest = intent.toCity || 'Tokyo';
-    const tempEstimate = dest === 'Dubai' ? '29°C (Warm & Sunny)' : dest === 'Bali' ? '28°C (Tropical & Pleasant)' : dest === 'Paris' ? '16°C (Mild Autumn)' : dest === 'Zurich' ? '14°C (Crisp Alpine)' : '21°C (Clear & Comfortable)';
-    return {
-      reply: `### 🌤️ Weather Report for ${dest}\n\n- **Current Temperature:** ~${tempEstimate}\n- **Sky Condition:** Clear with pleasant seasonal winds\n- **Precipitation:** Low chance of showers this week\n- **Packing Advice:** Carry breathable daytime cottons and a light evening jacket.\n\n*Would you like to check live flight deals or plan activities for ${dest}?*`,
-      followUpQuestions: [
-        `What is the best month to visit ${dest}?`,
-        `Find flights to ${dest}`,
-        `Check travel advisories for ${dest}`,
-      ],
-      suggestedSearch: {
-        category: 'flights',
-        fromCity: intent.fromCity,
-        fromCode: intent.fromCode,
-        toCity: dest,
-        toCode: intent.toCode,
-        departureDate: '2026-10-22',
-        travellers: 1,
-        actionLabel: `Search Flights to ${dest} on TripYehh`,
-      },
-    };
-  }
-
-  // 0.1 Live Travel Advisory Query
-  if (intent.isAdvisory || m.includes('advisory') || m.includes('safe')) {
-    const dest = intent.toCity || 'Japan';
-    return {
-      reply: `### 🛡️ Travel Advisory & Safety Status: ${dest}\n\n- **Advisory Level:** **Level 1 — Exercise Normal Precautions**\n- **Safety Status:** Highly safe for international solo, family, and group tourism.\n- **Entry Protocols:** Standard passport (6-month validity) and tourist eVisa/Visa-free stamp required.\n- **Emergency Hotline:** 112 / 110 (Tourist Police available 24/7).\n\n*TripYehh monitors government consular bulletins continuously for your safety.*`,
-      followUpQuestions: [
-        `Check visa rules for ${dest}`,
-        `Find hotels in ${dest}`,
-        `Plan my 4-day itinerary for ${dest}`,
-      ],
-      suggestedSearch: {
-        category: 'international-planner',
-        fromCity: intent.fromCity,
-        fromCode: intent.fromCode,
-        toCity: dest,
-        toCode: intent.toCode,
-        departureDate: '2026-10-22',
-        travellers: 1,
-        actionLabel: `Check ${dest} Visa & Safety on TripYehh`,
-      },
-    };
-  }
-
-  // 1. Flights e.g. Delhi to Tokyo or general flights
-  if (m.includes('flight') || (intent.category === 'flights' && (m.includes('tokyo') || m.includes('dubai') || m.includes('bali') || m.includes('mumbai') || m.includes('goa')))) {
-    return {
-      reply: `### ✈️ Flights: ${intent.fromCity} (${intent.fromCode}) ➔ ${intent.toCity} (${intent.toCode})\n\nGreat choice! Here is what you need to know about flying to **${intent.toCity}**:\n\n- **Flight Duration:** Direct flights take approximately ${intent.toCode === 'HND' ? '8h 15m' : intent.toCode === 'DXB' ? '3h 45m' : intent.toCode === 'DPS' ? '9h 30m (1 stop via SIN/KUL)' : '2h 10m'}.\n- **Popular Carriers:** ${intent.toCode === 'HND' ? 'Air India, ANA (All Nippon Airways), Japan Airlines, Singapore Airlines' : intent.toCode === 'DXB' ? 'Emirates, IndiGo, Air India, SpiceJet' : intent.toCode === 'DPS' ? 'Singapore Airlines, Malaysia Airlines, VietJet, Batik Air' : 'IndiGo, Air India, Akasa Air, Vistara'}.\n- **Best Booking Window:** 4 to 8 weeks in advance for optimal promotional fares.\n\n*Note: SMILE can prepare your search criteria right now. Live seat availability and confirmed fares are retrieved instantly when you search on TripYehh.*`,
-      followUpQuestions: [
-        `What are your planned travel dates?`,
-        `How many passengers are traveling?`,
-        `Do you prefer Economy or Business Class?`,
-      ],
-      suggestedSearch: {
-        category: 'flights',
-        fromCity: intent.fromCity,
-        fromCode: intent.fromCode,
-        toCity: intent.toCity,
-        toCode: intent.toCode,
-        departureDate: '2026-10-20',
-        travellers: 1,
-        actionLabel: `Search Flights to ${intent.toCity} on TripYehh`,
-      },
-    };
-  }
-
-  // 2. Hotels in Dubai / elsewhere
-  if (intent.isHotel || m.includes('hotel') || m.includes('stay') || m.includes('villa')) {
-    const cityName = intent.toCity || 'Dubai';
-    return {
-      reply: `### 🏨 Stays & Hotels in ${cityName}\n\nHere are curated neighborhood picks and accommodation tips for **${cityName}**:\n\n- **Prime Neighborhoods:**\n  - **Downtown & Business Bay:** Best for Burj Khalifa views, luxury shopping, and central access.\n  - **The Palm Jumeirah & Marina:** Perfect for beachfront resorts, infinity pools, and sunset dining.\n  - **Old Dubai / Deira:** Heritage souks, traditional abra boats, and budget-friendly hotels.\n- **Amenities Included on TripYehh:** Look for listings with *Complimentary Breakfast*, *Free Cancellation*, and *Airport Transfer Included*.\n\n*Note: Hotel prices fluctuate based on season. SMILE can prefill your stay dates to view verified live rooms and member discounts.*`,
-      followUpQuestions: [
-        `What check-in and check-out dates do you have in mind?`,
-        `Would you prefer a 5★ Luxury Resort, Boutique Hotel, or Budget Stay?`,
-        `How many guests / rooms do you need?`,
-      ],
-      suggestedSearch: {
-        category: 'hotels',
-        fromCity: intent.fromCity,
-        fromCode: intent.fromCode,
-        toCity: cityName,
-        toCode: intent.toCode,
-        departureDate: '2026-10-20',
-        travellers: 2,
-        actionLabel: `Find Hotels in ${cityName} on TripYehh`,
-      },
-    };
-  }
-
-  // 3. Bali 5-day trip or Itinerary
-  if (intent.isItinerary || m.includes('bali') || m.includes('itinerary') || m.includes('5-day')) {
-    const dest = intent.toCity === 'Mumbai' && !m.includes('mumbai') ? 'Bali' : intent.toCity;
-    return {
-      reply: `### 🌴 5-Day Signature Itinerary: ${dest}\n\nHere is an expertly balanced day-by-day itinerary tailored for you:\n\n- **Day 1: Arrival & Coastal Sunset**\n  - Touchdown at Ngurah Rai Airport (DPS), private transfer to beachfront Seminyak/Canggu.\n  - Sunset seafood dinner at Jimbaran Bay or beach club lounge.\n- **Day 2: Cultural Heart of Ubud & Rice Terraces**\n  - Tegallalang Emerald Rice Terraces & Jungle Swing.\n  - Sacred Monkey Forest Sanctuary and Ubud Royal Palace.\n- **Day 3: Volcano Sunrise & Waterfall Adventure**\n  - Early morning Mount Batur 4WD Jeep sunrise tour or Kintamani view café.\n  - Tibumana or Tegenungan jungle waterfall dip.\n- **Day 4: Nusa Penida Island Hopping**\n  - Speedboat to Nusa Penida: Kelingking T-Rex cliff, Angel's Billabong, and Broken Beach.\n  - Snorkeling with manta rays in Crystal Bay.\n- **Day 5: Uluwatu Cliff Temple & Farewell**\n  - Uluwatu Temple perched 70m above the Indian Ocean with traditional Kecak fire dance.\n  - Souvenir shopping in Kuta before airport transfer.\n\n*Tip: You can customize this entire plan with our interactive International Planner on TripYehh!*`,
-      followUpQuestions: [
-        `Are you traveling as a couple, with family, or solo?`,
-        `What style of accommodation do you prefer (Private Pool Villa or Beachfront Resort)?`,
-        `Would you like to customize activities and private cabs?`,
-      ],
-      suggestedSearch: {
-        category: 'holidays',
-        fromCity: intent.fromCity,
-        fromCode: intent.fromCode,
-        toCity: dest,
-        toCode: dest === 'Bali' ? 'DPS' : intent.toCode,
-        departureDate: '2026-10-25',
-        travellers: 2,
-        actionLabel: `Open 5-Day ${dest} Plan in TripYehh`,
-      },
-    };
-  }
-
-  // 4. Trains e.g. Delhi to Mumbai
-  if (intent.isTrain || m.includes('train')) {
-    return {
-      reply: `### 🚆 Trains: ${intent.fromCity} (${intent.fromCode}) ➔ ${intent.toCity} (${intent.toCode})\n\nHere are top train options between **${intent.fromCity}** and **${intent.toCity}**:\n\n- **Top Trains:**\n  - **Vande Bharat Express (Fastest):** Premium executive class, ergonomic reclining chairs, and gourmet onboard meals.\n  - **Rajdhani Express (Premium Overnight):** 1AC / 2AC / 3AC coaches with full linen and onboard catering.\n  - **Duronto & Tejas Express:** High-speed point-to-point transit with minimal halts.\n- **Tatkal & General Quota:** General reservations open 120 days in advance; Tatkal opens at 10:00 AM (AC) and 11:00 AM (Sleeper) one day prior.\n\n*Note: TripYehh pre-fills your train route with live seat probability and coach options.*`,
-      followUpQuestions: [
-        `What date would you like to travel?`,
-        `Do you prefer Executive Chair Car, 2AC, or 3AC?`,
-        `Would you like to book connecting cabs at the destination station?`,
-      ],
-      suggestedSearch: {
-        category: 'trains',
-        fromCity: intent.fromCity,
-        fromCode: intent.fromCode === 'DEL' ? 'NDLS' : intent.fromCode,
-        toCity: intent.toCity,
-        toCode: intent.toCode === 'BOM' ? 'CSMT' : intent.toCode,
-        departureDate: '2026-10-22',
-        travellers: 1,
-        actionLabel: `Check Trains on TripYehh`,
-      },
-    };
-  }
-
-  // 5. Visa information
-  if (intent.isVisa || m.includes('visa')) {
-    const dest = intent.toCity || 'Japan';
-    return {
-      reply: `### 🛂 Visa & Entry Essentials for ${dest}\n\nHere are essential visa facts for travellers with Indian passports:\n\n- **Visa Category:** ${dest === 'Dubai' ? '30-Day / 60-Day Tourist eVisa (Processed in 48-72h)' : dest === 'Bali' ? '30-Day Visa on Arrival (VoA) / e-VoA payable online or at airport' : dest === 'Japan' ? 'Short-Stay eVisa via official MOFA portal (5-7 business days)' : 'Check destination specific tourist visa rules'}.\n- **Mandatory Requirements:**\n  - Passport with at least 6 months validity from departure.\n  - Confirmed return flight tickets and verified hotel reservation.\n  - Sufficient funds / recent bank statements.\n- **TripYehh Tip:** Check our dedicated International Visa Checker for step-by-step document checklists!`,
-      followUpQuestions: [
-        `What is your passport nationality (default: India)?`,
-        `How long do you plan to stay in ${dest}?`,
-        `Do you already hold a valid US, UK, or Schengen visa (which offers visa-on-arrival in some regions)?`,
-      ],
-      suggestedSearch: {
-        category: 'international-planner',
-        fromCity: intent.fromCity,
-        fromCode: intent.fromCode,
-        toCity: dest,
-        toCode: intent.toCode,
-        departureDate: '2026-10-20',
-        travellers: 1,
-        actionLabel: `Check ${dest} Visa & Plan on TripYehh`,
-      },
-    };
-  }
-
-  // 6. Travel Budget Estimation
-  if (m.includes('budget') || m.includes('estimate') || m.includes('cost')) {
-    const dest = intent.toCity || 'Dubai';
-    return {
-      reply: `### 💰 Travel Budget Estimate: 5-Day Trip to ${dest}\n\nHere is a realistic budget breakdown per person for a comfortable mid-range to premium trip to **${dest}**:\n\n- **Return Flights:** ₹22,000 – ₹38,000 (booking 4-6 weeks early)\n- **4★ / 5★ Accommodation (4 Nights):** ₹18,000 – ₹32,000 (twin-sharing)\n- **Daily Food & Dining:** ₹10,000 – ₹16,000 (cafés, local cuisine, fine dining)\n- **Local Sightseeing & Passes:** ₹8,000 – ₹15,000 (entry tickets, tours)\n- **Local Transport / Cabs:** ₹4,000 – ₹7,000\n- **Visa & Travel Insurance:** ₹3,500 – ₹6,500\n\n**Estimated Total per Person:** ~₹65,500 – ₹1,14,500\n\n*Tip: You can lock in bundle discounts on TripYehh by combining flights and hotels together!*`,
-      followUpQuestions: [
-        `Find flights to ${dest}`,
-        `Discover hotels in ${dest}`,
-        `Find holiday packages for ${dest}`,
-      ],
-      suggestedSearch: {
-        category: 'holidays',
-        fromCity: intent.fromCity,
-        fromCode: intent.fromCode,
-        toCity: dest,
-        toCode: intent.toCode,
-        departureDate: '2026-10-25',
-        travellers: 2,
-        actionLabel: `View Package Deals for ${dest} on TripYehh`,
-      },
-    };
-  }
-
-  // 7. Holiday Packages
-  if (intent.isHoliday || m.includes('package') || m.includes('holiday')) {
-    const dest = intent.toCity || 'Maldives';
-    return {
-      reply: `### 🌴 Curated Holiday Packages for ${dest}\n\nTripYehh Holiday Packages include verified stays, airport transfers, curated day tours, and complimentary breakfasts:\n\n- **Signature Getaway (4N/5D):** 4★ beachfront resort, speed-boat transfers, and island tour.\n- **Luxury All-Inclusive (5N/6D):** 5★ water villa, all meals included, sunset cruise, and spa credit.\n- **Flexible Cancellation:** Change dates up to 72 hours before departure.\n\n*Would you like to browse active deals for ${dest}?*`,
-      followUpQuestions: [
-        `Plan an international trip to ${dest}`,
-        `Help me estimate my travel budget`,
-        `Find flights to ${dest}`,
-      ],
-      suggestedSearch: {
-        category: 'holidays',
-        fromCity: intent.fromCity,
-        fromCode: intent.fromCode,
-        toCity: dest,
-        toCode: intent.toCode,
-        departureDate: '2026-10-25',
-        travellers: 2,
-        actionLabel: `Explore ${dest} Holiday Packages`,
-      },
-    };
-  }
-
-  // 8. International Planner
-  if (m.includes('international') || m.includes('overseas')) {
-    const dest = intent.toCity || 'Japan';
-    return {
-      reply: `### 🌏 International Trip Planner for ${dest}\n\nTripYehh's International Planner lets you craft custom day-by-day itineraries with live flights, visa requirements, hotel recommendations, and day-wise activities:\n\n- **Step 1:** Select your origin and arrival cities.\n- **Step 2:** Pick your travel style (Relaxed, Adventure, Cultural, or Family).\n- **Step 3:** Review live flight options, verified hotels, and export an IRCTC/Visa ready checklist.\n\n*Click below to launch the International Planner tool!*`,
-      followUpQuestions: [
-        `Find flights to ${dest}`,
-        `Discover hotels in ${dest}`,
-        `Help me estimate my travel budget`,
-      ],
-      suggestedSearch: {
-        category: 'international-planner',
-        fromCity: intent.fromCity,
-        fromCode: intent.fromCode,
-        toCity: dest,
-        toCode: intent.toCode,
-        departureDate: '2026-10-20',
-        travellers: 2,
-        actionLabel: `Launch International Planner for ${dest}`,
-      },
-    };
-  }
-
-  // 9. Generic travel assistance fallback
-  return {
-    reply: `### 👋 Hi there! I'm SMILE, your personal travel assistant.\n\nWhere would you like to go next? I can help you search flights, discover hotels, plan international trips, create day-by-day itineraries, explore holiday packages, and estimate your travel budget!\n\n**Quick actions:**\n- ✈️ **Flights:** Search domestic & global airlines.\n- 🏨 **Hotels:** Verified resorts, villas, and boutique stays.\n- 🌴 **Holidays:** Complete package deals with private transfers.\n- 🗺️ **Itinerary:** Personalized day-wise travel plans.\n- 💰 **Budget:** Realistic cost breakdowns.`,
-    followUpQuestions: [
-      `Find flights`,
-      `Discover hotels`,
-      `Plan an international trip`,
-      `Create my itinerary`,
-      `Find holiday packages`,
-      `Help me estimate my travel budget`,
-    ],
-    suggestedSearch: {
-      category: intent.category || 'flights',
-      fromCity: intent.fromCity,
-      fromCode: intent.fromCode,
-      toCity: intent.toCity,
-      toCode: intent.toCode,
-      departureDate: '2026-10-20',
-      travellers: 1,
-      actionLabel: `Explore ${intent.toCity} on TripYehh`,
-    },
-  };
+  throw lastError || new Error('Gemini did not return a response');
 }
 
 app.post('/api/smile/chat', async (req: Request, res: Response) => {
   try {
-    const { message, conversationHistory = [], context = {} } = req.body as SmileAssistantRequest;
-
-    if (!message || typeof message !== 'string') {
-      return res.status(400).json({ error: 'Message is required' });
+    const cleanMessage = sanitizeChatMessage(req.body?.message);
+    if (!cleanMessage) {
+      return res.status(400).json({ error: 'Please enter a valid message.' });
     }
 
-    const intent = parseTripIntent(message);
-
-    // If Gemini key is available, attempt real AI generation with live Google Search Grounding
-    if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
-      const historyContext = conversationHistory
-        .slice(-6)
-        .map((m) => `${m.sender === 'user' ? 'Traveller' : 'SMILE'}: ${m.text}`)
-        .join('\n');
-
-      const systemPrompt = `You are SMILE, TripYehh's warm, enthusiastic, and highly knowledgeable Personal AI Travel Assistant with live Google Search grounding.
-TripYehh is a premium all-in-one travel booking platform offering:
-- Flights (domestic & international, multi-airline)
-- Hotels, Luxury Resorts, and Private Villas / Homestays
-- Trains (IRCTC routes, Vande Bharat, Rajdhani, Tejas)
-- Buses (luxury Volvo, sleeper)
-- Cabs (airport transfers, intercity, hourly rentals)
-- Tour Experiences, Sightseeing & Activities
-- Custom International Itineraries, Live Weather, and Verified Visa Checklists
-
-CRITICAL LIVE SEARCH GROUNDING & REAL-WORLD RULES:
-1. Live Weather & Temperature:
-   Whenever the user asks about the weather, temperature, rain, or seasonal conditions in ANY city/destination (e.g., Tokyo, Dubai, London, Goa, Manali, Paris, Bali, etc.), search Google for the exact REAL-TIME live temperature in Celsius, sky condition, rain probability, weekly forecast, and clothing advice.
-2. Real-Time Travel Advisories & News:
-   Whenever asked about travel advisories, entry restrictions, security alerts, strikes, flight delays, or emergency updates, search Google for the latest official government and consular status.
-3. Language & Hinglish Fluency:
-   If the user speaks in Hindi or Hinglish (e.g. "Tokyo me abhi kaisa weather hai?", "kya travel advisory chal rahi hai", "Manali me barish ho rhi h kya"), reply warmly and fluently in natural, friendly Hinglish or Hindi with clear formatting!
-4. Tone & Layout:
-   Use structured markdown (headers with emojis, clean bullet points, bold key facts).
-5. Output Format:
-   Respond in valid JSON matching this schema:
-{
-  "reply": "string (structured markdown formatted response with live factual details, temperatures, advisories)",
-  "followUpQuestions": ["string", "string", "string"],
-  "suggestedSearch": {
-    "category": "flights" | "hotels" | "trains" | "buses" | "cabs" | "holidays" | "experiences" | "international-planner",
-    "fromCity": "New Delhi",
-    "fromCode": "DEL",
-    "toCity": "City name",
-    "toCode": "3-letter airport code",
-    "departureDate": "YYYY-MM-DD",
-    "travellers": 1 or 2,
-    "actionLabel": "Explore on TripYehh"
-  }
-}`;
-
-      const userPrompt = `Traveller Context:
-- Current TripYehh Page/Category: ${context.activeCategory || 'flights'}
-- Origin/Destination Context: ${context.fromCity || 'New Delhi'} to ${context.toCity || 'Goa'}
-- Selected Departure: ${context.departureDate || 'Upcoming'}
-- Active Currency: ${context.currency || 'INR'}
-
-Recent Chat Session:
-${historyContext || 'No previous messages in this session.'}
-
-New Traveller Message:
-"${message}"
-
-Search Google for live facts if the question involves real-time weather, travel advisories, current city status, or entry rules. Provide a structured response:`;
-
-      const searchResult = await generateWithGeminiSearch(`${systemPrompt}\n\n${userPrompt}`, { isJson: true });
-
-      if (searchResult) {
-        const replyText = searchResult.data?.reply || searchResult.text;
-        if (replyText) {
-          return res.json({
-            success: true,
-            isLiveAI: true,
-            hasSearchGrounding: searchResult.groundingSources.length > 0,
-            groundingSources: searchResult.groundingSources,
-            searchQueries: searchResult.searchQueries,
-            reply: replyText,
-            followUpQuestions: Array.isArray(searchResult.data?.followUpQuestions)
-              ? searchResult.data.followUpQuestions.slice(0, 4)
-              : [
-                  `What is the weather like next week?`,
-                  `Find flights to ${intent.toCity}`,
-                  `Check visa rules for ${intent.toCity}`,
-                ],
-            suggestedSearch: searchResult.data?.suggestedSearch || {
-              category: intent.category || 'flights',
-              fromCity: intent.fromCity,
-              fromCode: intent.fromCode,
-              toCity: intent.toCity,
-              toCode: intent.toCode,
-              departureDate: '2026-10-22',
-              travellers: 1,
-              actionLabel: `Search ${intent.toCity} on TripYehh`,
-            },
-          });
-        }
-      }
+    const activeKey = (process.env.GEMINI_API_KEY || apiKey || '').trim();
+    if (!activeKey || activeKey === 'MY_GEMINI_API_KEY') {
+      return res.status(503).json({
+        error: 'Gemini AI is not configured on the server.',
+      });
     }
 
-    // If Gemini key is not configured or rate-limited/failed, provide intelligent TripYehh fallback
-    const offlineResult = buildSmileOfflineFallback(message, intent);
+    const history = buildGeminiChatHistory(req.body?.conversationHistory);
+    const result = await runSmileGeminiChat(cleanMessage, history, activeKey);
 
     return res.json({
       success: true,
-      isLiveAI: false,
-      notice: apiKey && apiKey !== 'MY_GEMINI_API_KEY'
-        ? 'Answered using SMILE Travel Knowledge Engine.'
-        : 'SMILE Concierge Demo Mode. (Add GEMINI_API_KEY in server environment to enable live Gemini AI generation).',
-      reply: offlineResult.reply,
-      followUpQuestions: offlineResult.followUpQuestions,
-      suggestedSearch: offlineResult.suggestedSearch,
+      reply: result.reply,
+      groundingSources: result.groundingSources,
     });
   } catch (error: any) {
-    console.error('Error in SMILE assistant chat:', error);
-    const intent = parseTripIntent(req.body?.message || '');
-    const fallback = buildSmileOfflineFallback(req.body?.message || '', intent);
-    return res.json({
-      success: true,
-      isLiveAI: false,
-      reply: fallback.reply,
-      followUpQuestions: fallback.followUpQuestions,
-      suggestedSearch: fallback.suggestedSearch,
-    });
+    const classified = classifyGeminiError(error);
+    console.error('Error in SMILE assistant chat:', error?.status || error?.message || error);
+    return res.status(classified.httpStatus).json({ error: classified.clientMessage });
   }
 });
 

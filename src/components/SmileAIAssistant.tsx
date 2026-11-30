@@ -4,24 +4,12 @@ import {
   X,
   Send,
   RotateCcw,
-  Plane,
-  Building2,
-  Train,
-  Bus,
-  Car,
-  Palmtree,
-  Compass,
-  ArrowRight,
-  ShieldCheck,
-  Calendar,
-  Users,
-  Info,
-  Globe,
   ExternalLink,
-  CloudSun,
+  AlertCircle,
 } from 'lucide-react';
 import { BookingCategory, CityOption } from '../data/travelData';
 import { SmileAnimeCompanion, SmileCharacterState } from './SmileAnimeCompanion';
+import { GroundingSource, isSafeHttpUrl } from '../utils/smileChatUtils';
 
 export interface SmileSuggestedSearch {
   category: BookingCategory | 'international-planner';
@@ -38,13 +26,8 @@ export interface SmileMessage {
   id: string;
   sender: 'user' | 'assistant';
   text: string;
-  timestamp: string;
-  followUpQuestions?: string[];
-  suggestedSearch?: SmileSuggestedSearch | null;
-  isLiveAI?: boolean;
-  hasSearchGrounding?: boolean;
-  groundingSources?: Array<{ title: string; uri: string }>;
-  searchQueries?: string[];
+  groundingSources?: GroundingSource[];
+  isError?: boolean;
 }
 
 interface SmileAIAssistantProps {
@@ -58,23 +41,7 @@ interface SmileAIAssistantProps {
   onNotify: (title: string, detail: string, type?: 'success' | 'info') => void;
 }
 
-const OFFICIAL_SUGGESTED_PROMPTS = [
-  'Current weather in Tokyo',
-  'Latest travel advisories',
-  'Find flights to Dubai',
-  'Bali weather & best season',
-  'Plan an international trip',
-  'Help me estimate travel budget',
-];
-
 export const SmileAIAssistant: React.FC<SmileAIAssistantProps> = ({
-  activeCategory,
-  fromCity,
-  toCity,
-  departureDate,
-  travellers,
-  currency,
-  onHandoffSearch,
   onNotify,
 }) => {
   const [isOpen, setIsOpen] = useState<boolean>(false);
@@ -84,42 +51,37 @@ export const SmileAIAssistant: React.FC<SmileAIAssistantProps> = ({
   const [manualCharacterState, setManualCharacterState] = useState<SmileCharacterState | undefined>(
     undefined
   );
-  const [apiNotice, setApiNotice] = useState<string | null>(null);
-
-  const initialGreeting: SmileMessage = {
-    id: 'msg-initial-greeting',
-    sender: 'assistant',
-    text: "Hi there! I'm SMILE, your personal travel assistant powered by live Google Search grounding. Ask me about real-time weather in any city, current travel advisories, flight options, or international itineraries!",
-    timestamp: 'Just now',
-    followUpQuestions: OFFICIAL_SUGGESTED_PROMPTS,
-  };
-
-  const [messages, setMessages] = useState<SmileMessage[]>([initialGreeting]);
+  const [messages, setMessages] = useState<SmileMessage[]>([]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
-
   useEffect(() => {
     if (isOpen) {
-      scrollToBottom();
-      setTimeout(() => inputRef.current?.focus(), 250);
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      const timer = setTimeout(() => inputRef.current?.focus(), 180);
+      return () => clearTimeout(timer);
     }
-  }, [isOpen, messages]);
+  }, [isOpen, messages, isTyping]);
 
   const handleSendMessage = async (textToSend?: string) => {
-    const query = (textToSend || inputMessage).trim();
+    const query = (textToSend ?? inputMessage).trim();
     if (!query || isTyping) return;
 
     const userMsg: SmileMessage = {
       id: `usr-${Date.now()}`,
       sender: 'user',
       text: query,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
+
+    // Exclude error bubbles from conversation history sent to Gemini
+    const conversationHistory = messages
+      .filter((m) => !m.isError)
+      .slice(-16)
+      .map((m) => ({
+        sender: m.sender,
+        text: m.text,
+      }));
 
     setMessages((prev) => [...prev, userMsg]);
     setInputMessage('');
@@ -128,12 +90,6 @@ export const SmileAIAssistant: React.FC<SmileAIAssistantProps> = ({
     setManualCharacterState(undefined);
 
     try {
-      // Build conversation history for context
-      const conversationHistory = messages.slice(-6).map((m) => ({
-        sender: m.sender,
-        text: m.text,
-      }));
-
       const response = await fetch('/api/smile/chat', {
         method: 'POST',
         headers: {
@@ -142,228 +98,208 @@ export const SmileAIAssistant: React.FC<SmileAIAssistantProps> = ({
         body: JSON.stringify({
           message: query,
           conversationHistory,
-          context: {
-            activeCategory,
-            fromCity: `${fromCity.city} (${fromCity.code})`,
-            toCity: `${toCity.city} (${toCity.code})`,
-            departureDate,
-            travellers,
-            currency,
-          },
         }),
       });
 
-      if (!response.ok) {
-        throw new Error(`Server returned status ${response.status}`);
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok || typeof data.reply !== 'string' || !data.reply.trim()) {
+        throw new Error(
+          typeof data.error === 'string' && data.error.trim()
+            ? data.error.trim()
+            : 'Unable to get a response right now. Please try again.'
+        );
       }
 
-      const data = await response.json();
-
-      if (data.notice) {
-        setApiNotice(data.notice);
-      }
+      const safeSources: GroundingSource[] = Array.isArray(data.groundingSources)
+        ? data.groundingSources.filter(
+            (s: any) => s && typeof s.title === 'string' && isSafeHttpUrl(s.uri)
+          )
+        : [];
 
       const assistantMsg: SmileMessage = {
         id: `ast-${Date.now()}`,
         sender: 'assistant',
-        text:
-          data.reply ||
-          "I'm ready to help you plan your journey. Where would you like to go next?",
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        followUpQuestions: data.followUpQuestions || OFFICIAL_SUGGESTED_PROMPTS.slice(0, 3),
-        suggestedSearch: data.suggestedSearch || null,
-        isLiveAI: data.isLiveAI,
-        hasSearchGrounding: data.hasSearchGrounding,
-        groundingSources: data.groundingSources || [],
-        searchQueries: data.searchQueries || [],
+        text: data.reply.trim(),
+        groundingSources: safeSources,
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
-      // Trigger speaking animation for character
       setIsSpeaking(true);
-      setTimeout(() => setIsSpeaking(false), 3800);
+      setTimeout(() => setIsSpeaking(false), 2600);
     } catch (err: any) {
-      console.warn('SMILE Assistant communication note:', err);
-      // Fallback message connecting to TripYehh search
-      const fallbackMsg: SmileMessage = {
-        id: `ast-${Date.now()}`,
-        sender: 'assistant',
-        text: `### ✈️ Planning your trip to ${toCity.city || 'your dream destination'}\n\nI can help you search for the best flights, stays, holiday packages, or custom itineraries. Click below to view live options directly on TripYehh.`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        suggestedSearch: {
-          category: activeCategory || 'flights',
-          fromCity: fromCity.city,
-          fromCode: fromCity.code,
-          toCity: toCity.city,
-          toCode: toCity.code,
-          departureDate,
-          travellers,
-          actionLabel: `Search ${toCity.city} on TripYehh`,
+      const errorMessage =
+        typeof err?.message === 'string' && err.message.trim()
+          ? err.message.trim()
+          : 'Unable to connect right now. Please try again.';
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          sender: 'assistant',
+          text: errorMessage,
+          isError: true,
         },
-        followUpQuestions: OFFICIAL_SUGGESTED_PROMPTS.slice(0, 3),
-      };
-      setMessages((prev) => [...prev, fallbackMsg]);
-      setIsSpeaking(true);
-      setTimeout(() => setIsSpeaking(false), 3800);
+      ]);
     } finally {
       setIsTyping(false);
     }
   };
 
   const handleClearChat = () => {
-    setMessages([
-      {
-        ...initialGreeting,
-        id: `msg-${Date.now()}`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      },
-    ]);
+    setMessages([]);
+    setInputMessage('');
     setIsSpeaking(false);
     setManualCharacterState('happy');
-    setTimeout(() => setManualCharacterState(undefined), 2000);
-    onNotify('New Chat Started', 'SMILE conversation reset successfully.', 'info');
-  };
-
-  const handlePerformHandoff = (suggested: SmileSuggestedSearch) => {
-    onHandoffSearch(suggested);
-    // On small screens, close the chat to allow user to view results
-    if (window.innerWidth < 640) {
-      setIsOpen(false);
-    }
-  };
-
-  // Helper to render markdown-like text smoothly
-  const renderFormattedText = (raw: string) => {
-    const lines = raw.split('\n');
-    return (
-      <div className="space-y-1.5 text-xs sm:text-[13px] leading-relaxed">
-        {lines.map((line, idx) => {
-          const trimmed = line.trim();
-          if (!trimmed) {
-            return <div key={idx} className="h-1.5" />;
-          }
-
-          // Headers
-          if (trimmed.startsWith('### ')) {
-            return (
-              <h4
-                key={idx}
-                className="font-bold text-[#082B59] text-sm mt-2 mb-1 flex items-center gap-1.5"
-              >
-                {trimmed.replace('### ', '')}
-              </h4>
-            );
-          }
-          if (trimmed.startsWith('## ')) {
-            return (
-              <h3
-                key={idx}
-                className="font-extrabold text-[#082B59] text-sm sm:text-base mt-2 mb-1"
-              >
-                {trimmed.replace('## ', '')}
-              </h3>
-            );
-          }
-
-          // Bullet point
-          if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-            const bulletContent = trimmed.slice(2);
-            return (
-              <div key={idx} className="flex items-start gap-1.5 pl-1">
-                <span className="text-[#08A9F7] font-bold text-sm leading-none mt-0.5">•</span>
-                <span className="flex-1 text-slate-700">{formatInline(bulletContent)}</span>
-              </div>
-            );
-          }
-
-          // Regular paragraph
-          return (
-            <p key={idx} className="text-slate-700">
-              {formatInline(trimmed)}
-            </p>
-          );
-        })}
-      </div>
-    );
+    setTimeout(() => setManualCharacterState(undefined), 1500);
+    onNotify('New Chat', 'Conversation cleared.', 'info');
   };
 
   const formatInline = (text: string) => {
-    const parts = text.split(/(\*\*.*?\*\*|\*.*?\*)/g);
+    const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
+    const parts = text.split(tokenRegex);
+
     return parts.map((part, i) => {
-      if (part.startsWith('**') && part.endsWith('**')) {
+      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
         return (
           <strong key={i} className="font-semibold text-slate-900">
             {part.slice(2, -2)}
           </strong>
         );
       }
-      if (part.startsWith('*') && part.endsWith('*')) {
+      if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
         return (
-          <em key={i} className="text-slate-600 italic">
+          <em key={i} className="italic text-slate-700">
             {part.slice(1, -1)}
           </em>
         );
+      }
+      if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+        return (
+          <code
+            key={i}
+            className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[12px] text-slate-800"
+          >
+            {part.slice(1, -1)}
+          </code>
+        );
+      }
+      const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+      if (linkMatch) {
+        const [, label, href] = linkMatch;
+        if (isSafeHttpUrl(href)) {
+          return (
+            <a
+              key={i}
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[#1a73e8] underline underline-offset-2 hover:text-[#1557b0]"
+            >
+              {label}
+            </a>
+          );
+        }
+        return label;
       }
       return part;
     });
   };
 
-  const getCategoryIcon = (cat?: string) => {
-    switch (cat) {
-      case 'hotels':
-        return <Building2 className="w-4 h-4 text-emerald-500" />;
-      case 'trains':
-        return <Train className="w-4 h-4 text-amber-500" />;
-      case 'buses':
-        return <Bus className="w-4 h-4 text-indigo-500" />;
-      case 'cabs':
-        return <Car className="w-4 h-4 text-orange-500" />;
-      case 'holidays':
-        return <Palmtree className="w-4 h-4 text-teal-500" />;
-      case 'experiences':
-        return <Compass className="w-4 h-4 text-purple-500" />;
-      case 'international-planner':
-        return <Sparkles className="w-4 h-4 text-[#08A9F7]" />;
-      default:
-        return <Plane className="w-4 h-4 text-[#08A9F7]" />;
-    }
+  const renderFormattedText = (raw: string) => {
+    const lines = raw.split('\n');
+    return (
+      <div className="space-y-1.5 text-[13.5px] leading-relaxed text-slate-800">
+        {lines.map((line, idx) => {
+          const trimmed = line.trim();
+          if (!trimmed) {
+            return <div key={idx} className="h-1" />;
+          }
+
+          if (trimmed.startsWith('### ')) {
+            return (
+              <h4 key={idx} className="font-semibold text-slate-900 text-[14px] pt-1">
+                {formatInline(trimmed.slice(4))}
+              </h4>
+            );
+          }
+          if (trimmed.startsWith('## ')) {
+            return (
+              <h3 key={idx} className="font-semibold text-slate-900 text-[15px] pt-1">
+                {formatInline(trimmed.slice(3))}
+              </h3>
+            );
+          }
+          if (trimmed.startsWith('# ')) {
+            return (
+              <h3 key={idx} className="font-semibold text-slate-900 text-[15px] pt-1">
+                {formatInline(trimmed.slice(2))}
+              </h3>
+            );
+          }
+
+          if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+            return (
+              <div key={idx} className="flex items-start gap-2 pl-1">
+                <span className="text-slate-400 font-bold leading-relaxed select-none">•</span>
+                <span className="flex-1">{formatInline(trimmed.slice(2))}</span>
+              </div>
+            );
+          }
+
+          const numberedMatch = trimmed.match(/^(\d+\.)\s+(.+)$/);
+          if (numberedMatch) {
+            return (
+              <div key={idx} className="flex items-start gap-2 pl-1">
+                <span className="text-slate-500 font-medium tabular-nums shrink-0">
+                  {numberedMatch[1]}
+                </span>
+                <span className="flex-1">{formatInline(numberedMatch[2])}</span>
+              </div>
+            );
+          }
+
+          return <p key={idx}>{formatInline(trimmed)}</p>;
+        })}
+      </div>
+    );
   };
 
   return (
     <>
-      {/* ===================================================================
-          1. FLOATING ASSISTANT (Bottom-Left)
-      =================================================================== */}
-      <div className="fixed bottom-4 left-4 sm:bottom-6 sm:left-6 z-50 flex items-start flex-col gap-1 pointer-events-none select-none">
+      {/* Bottom-left Floating Launcher */}
+      <div className="fixed bottom-4 left-4 sm:bottom-6 sm:left-6 z-50 flex items-start flex-col pointer-events-none select-none">
         {!isOpen && (
           <div className="pointer-events-auto relative flex flex-col items-center">
-            {/* SMILE Avatar Launcher Button */}
             <button
               type="button"
               onClick={() => setIsOpen(true)}
-              aria-label="Open SMILE AI Travel Assistant"
+              aria-label="Open SMILE AI"
+              title="Open SMILE AI"
               className="relative p-1 bg-transparent cursor-pointer group focus:outline-none drop-shadow-md"
             >
               <SmileAnimeCompanion
                 size="launcher"
                 isChatOpen={false}
-                showSpeechBubble={true}
+                showSpeechBubble={false}
               />
             </button>
           </div>
         )}
       </div>
 
-      {/* ===================================================================
-          2. SMILE CHAT WINDOW PANEL (Left Side, Rounded & Spacious)
-      =================================================================== */}
+      {/* Google Gemini-style Chat Panel */}
       {isOpen && (
-        <div className="fixed inset-x-3 bottom-3 top-16 sm:inset-auto sm:left-6 sm:bottom-6 sm:top-auto z-50 sm:w-[420px] sm:h-[610px] max-h-[92vh] bg-white rounded-3xl shadow-[0_20px_50px_rgba(8,43,89,0.18)] border border-slate-200 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-          {/* Header: Clean White / Light Background with Navy Blue Typography */}
-          <div className="bg-white px-4 py-3.5 flex items-center justify-between border-b border-slate-100 shadow-2xs relative">
-            <div className="flex items-center gap-3">
-              {/* Anime Avatar in Header */}
-              <div className="relative w-11 h-11 shrink-0 flex items-center justify-center">
+        <div
+          role="dialog"
+          aria-label="SMILE AI Chat"
+          className="fixed inset-x-3 bottom-3 top-16 sm:inset-auto sm:left-6 sm:bottom-6 sm:top-auto z-50 sm:w-[410px] sm:h-[580px] max-h-[88vh] bg-white rounded-3xl shadow-[0_16px_48px_rgba(15,23,42,0.16)] border border-slate-200/90 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        >
+          {/* Clean Minimal Header */}
+          <div className="bg-white px-4 py-3 flex items-center justify-between border-b border-slate-100">
+            <div className="flex items-center gap-2.5">
+              <div className="relative w-9 h-9 shrink-0 flex items-center justify-center">
                 <SmileAnimeCompanion
                   size="chat-header"
                   isThinking={isTyping}
@@ -372,34 +308,23 @@ export const SmileAIAssistant: React.FC<SmileAIAssistantProps> = ({
                   isChatOpen={true}
                 />
               </div>
-
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="font-extrabold text-[15px] text-[#082B59] tracking-tight">
-                    SMILE AI
-                  </h3>
-                  <span className="bg-cyan-50 text-cyan-700 text-[10px] font-bold px-2 py-0.5 rounded-full border border-cyan-200">
-                    Online
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-500 font-medium">
-                  {isTyping
-                    ? 'Thinking & planning...'
-                    : isSpeaking
-                    ? 'Explaining details...'
-                    : 'Your Personal Travel Assistant'}
-                </p>
+              <div className="flex items-baseline gap-1.5">
+                <h3 className="font-semibold text-[15px] text-slate-900 tracking-tight">
+                  SMILE
+                </h3>
+                <span className="text-[11px] font-medium text-slate-400">
+                  Gemini
+                </span>
               </div>
             </div>
 
-            {/* Header Actions: New Chat & Close Button */}
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={handleClearChat}
-                aria-label="Start New Chat"
-                title="Start New Chat"
-                className="p-2 rounded-xl text-slate-500 hover:text-[#082B59] hover:bg-slate-100 transition-colors cursor-pointer"
+                aria-label="New chat"
+                title="New chat"
+                className="p-2 rounded-full text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
@@ -407,192 +332,88 @@ export const SmileAIAssistant: React.FC<SmileAIAssistantProps> = ({
               <button
                 type="button"
                 onClick={() => setIsOpen(false)}
-                aria-label="Close Chat"
+                aria-label="Close chat"
                 title="Close"
-                className="p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+                className="p-2 rounded-full text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* Optional API Notice Banner */}
-          {apiNotice && (
-            <div className="bg-cyan-50/70 border-b border-cyan-100/80 px-3.5 py-1.5 flex items-center justify-between text-[11px] text-cyan-900">
-              <span className="flex items-center gap-1.5 truncate">
-                <Info className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
-                <span className="truncate">{apiNotice}</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setApiNotice(null)}
-                className="text-[10px] text-cyan-700 hover:text-cyan-900 ml-2 font-semibold cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
-
-          {/* Messages Scroll Area */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-3.5 bg-slate-50/50">
-            {/* Welcome Character Greeting Card (Shown at top) */}
-            {messages.length <= 1 && (
-              <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-2xs flex items-center gap-3.5">
-                <div className="w-14 h-14 shrink-0 flex items-center justify-center">
-                  <SmileAnimeCompanion size="chat-header" isChatOpen={true} />
+          {/* Scrollable Message Thread */}
+          <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5 bg-white">
+            {messages.length === 0 && !isTyping && (
+              <div className="h-full flex flex-col items-center justify-center text-center px-6 select-none">
+                <div className="w-10 h-10 rounded-full bg-[#e8f0fe] flex items-center justify-center mb-3">
+                  <Sparkles className="w-5 h-5 text-[#1a73e8]" />
                 </div>
-                <div className="text-xs">
-                  <h4 className="font-bold text-[#082B59] text-sm">
-                    TripYehh Travel Concierge
-                  </h4>
-                  <p className="text-slate-500 text-[11px] mt-0.5">
-                    Ask me to find flights, recommend hotels, book cabs, or estimate your budget!
-                  </p>
-                </div>
+                <p className="text-[15px] font-medium text-slate-800">
+                  Ask anything
+                </p>
+                <p className="text-xs text-slate-400 mt-1">
+                  Direct answers, nothing extra.
+                </p>
               </div>
             )}
 
             {messages.map((msg) => (
               <div
                 key={msg.id}
-                className={`flex flex-col ${
-                  msg.sender === 'user' ? 'items-end' : 'items-start'
+                className={`flex ${
+                  msg.sender === 'user' ? 'justify-end' : 'justify-start'
                 }`}
               >
-                {/* Bubble Container */}
-                <div
-                  className={`max-w-[88%] rounded-2xl p-3.5 text-xs sm:text-[13px] leading-relaxed shadow-2xs ${
-                    msg.sender === 'user'
-                      ? 'bg-[#082B59] text-white rounded-br-xs'
-                      : 'bg-white text-slate-800 rounded-bl-xs border border-slate-100 shadow-[0_2px_8px_rgba(0,0,0,0.03)]'
-                  }`}
-                >
-                  {msg.sender === 'assistant' ? (
-                    renderFormattedText(msg.text)
-                  ) : (
+                {msg.sender === 'user' ? (
+                  <div className="max-w-[85%] rounded-2xl rounded-br-xs bg-[#f0f4f9] px-4 py-2.5 text-[13.5px] leading-relaxed text-slate-900">
                     <p className="whitespace-pre-wrap">{msg.text}</p>
-                  )}
-
-                  {/* Embedded "Search on TripYehh" Action Handoff Card */}
-                  {msg.suggestedSearch && (
-                    <div className="mt-3 pt-3 border-t border-slate-100 bg-sky-50/60 -mx-1 -mb-1 p-2.5 rounded-xl border border-sky-100">
-                      <div className="flex items-center justify-between mb-1.5">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
-                          {getCategoryIcon(msg.suggestedSearch.category)}
-                          <span>TripYehh Route</span>
-                        </span>
-                        <span className="text-[10px] font-semibold text-cyan-700 bg-cyan-100/60 px-1.5 py-0.5 rounded-md">
-                          Direct Booking
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between text-xs font-bold text-[#082B59] mb-2">
-                        <span>
-                          {msg.suggestedSearch.fromCity} ({msg.suggestedSearch.fromCode})
-                        </span>
-                        <ArrowRight className="w-3.5 h-3.5 text-[#08A9F7]" />
-                        <span>
-                          {msg.suggestedSearch.toCity} ({msg.suggestedSearch.toCode})
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2 text-[11px] text-slate-500 mb-2.5">
-                        <span className="flex items-center gap-1">
-                          <Calendar className="w-3 h-3 text-slate-400" />
-                          {msg.suggestedSearch.departureDate || departureDate}
-                        </span>
-                        <span>•</span>
-                        <span className="flex items-center gap-1">
-                          <Users className="w-3 h-3 text-slate-400" />
-                          {msg.suggestedSearch.travellers || travellers}{' '}
-                          {(msg.suggestedSearch.travellers || travellers) === 1
-                            ? 'Guest'
-                            : 'Guests'}
-                        </span>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => handlePerformHandoff(msg.suggestedSearch!)}
-                        className="w-full bg-[#08A9F7] hover:bg-cyan-600 text-white font-bold py-2 px-3 rounded-lg text-xs flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer group"
-                      >
-                        <span>{msg.suggestedSearch.actionLabel || 'Search on TripYehh'}</span>
-                        <ArrowRight className="w-3.5 h-3.5 text-white group-hover:translate-x-0.5 transition-transform" />
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Verified Google Search Grounding Sources */}
-                  {msg.groundingSources && msg.groundingSources.length > 0 && (
-                    <div className="mt-2.5 pt-2 border-t border-slate-100 bg-sky-50/60 -mx-1 -mb-1 p-2 rounded-xl border border-sky-100/80">
-                      <div className="flex items-center gap-1.5 text-[10px] font-bold text-sky-900 mb-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                        <span>Live Google Search Verified</span>
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {msg.groundingSources.slice(0, 4).map((src, sIdx) => (
-                          <a
-                            key={sIdx}
-                            href={src.uri}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            title={src.title}
-                            className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-700 bg-white hover:bg-sky-100/80 hover:text-sky-900 px-2 py-0.5 rounded-md border border-slate-200 transition-colors shadow-2xs"
-                          >
-                            <Globe className="w-2.5 h-2.5 text-sky-600 shrink-0" />
-                            <span className="max-w-[130px] sm:max-w-[160px] truncate">{src.title}</span>
-                            <ExternalLink className="w-2 h-2 opacity-50 shrink-0" />
-                          </a>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Timestamp & Brand tag */}
-                  <div
-                    className={`mt-1.5 flex items-center justify-between text-[10px] ${
-                      msg.sender === 'user' ? 'text-cyan-200' : 'text-slate-400'
-                    }`}
-                  >
-                    <span>{msg.timestamp}</span>
-                    {msg.sender === 'assistant' && (
-                      <span className="flex items-center gap-1">
-                        <Sparkles className="w-2.5 h-2.5 text-[#08A9F7]" />
-                        <span>SMILE Assistant</span>
-                      </span>
-                    )}
                   </div>
-                </div>
+                ) : msg.isError ? (
+                  <div className="flex items-start gap-2.5 max-w-[92%] rounded-2xl bg-red-50 border border-red-200/80 px-3.5 py-2.5 text-xs text-red-700">
+                    <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                    <p className="leading-relaxed">{msg.text}</p>
+                  </div>
+                ) : (
+                  <div className="flex items-start gap-2.5 max-w-[95%]">
+                    <div className="w-6 h-6 rounded-full bg-[#e8f0fe] flex items-center justify-center shrink-0 mt-0.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#1a73e8]" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      {renderFormattedText(msg.text)}
 
-                {/* Follow-up Prompts */}
-                {msg.followUpQuestions && msg.followUpQuestions.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5 max-w-[90%]">
-                    {msg.followUpQuestions.map((q, qIdx) => (
-                      <button
-                        key={qIdx}
-                        type="button"
-                        onClick={() => handleSendMessage(q)}
-                        className="bg-white hover:bg-cyan-50 text-slate-700 hover:text-[#082B59] text-[11px] font-medium py-1 px-2.5 rounded-full border border-slate-200 hover:border-cyan-300 shadow-2xs transition-all cursor-pointer flex items-center gap-1"
-                      >
-                        <span>{q}</span>
-                        <ArrowRight className="w-2.5 h-2.5 text-slate-400" />
-                      </button>
-                    ))}
+                      {msg.groundingSources && msg.groundingSources.length > 0 && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                          {msg.groundingSources.slice(0, 3).map((src, sIdx) => (
+                            <a
+                              key={sIdx}
+                              href={src.uri}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={src.title}
+                              className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-[#1a73e8] bg-slate-50 hover:bg-[#e8f0fe]/60 px-2 py-0.5 rounded-md border border-slate-200/80 transition-colors"
+                            >
+                              <span className="max-w-[140px] truncate">{src.title}</span>
+                              <ExternalLink className="w-2.5 h-2.5 opacity-60 shrink-0" />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
             ))}
 
-            {/* Typing Indicator */}
             {isTyping && (
-              <div className="flex items-start gap-2">
-                <div className="bg-white border border-slate-200 rounded-2xl rounded-bl-xs p-3 shadow-2xs flex items-center gap-1.5 text-slate-500 text-xs">
-                  <span className="w-2 h-2 rounded-full bg-[#08A9F7] animate-bounce [animation-delay:-0.3s]" />
-                  <span className="w-2 h-2 rounded-full bg-[#08A9F7] animate-bounce [animation-delay:-0.15s]" />
-                  <span className="w-2 h-2 rounded-full bg-[#08A9F7] animate-bounce" />
-                  <span className="text-[11px] text-slate-600 font-medium ml-1.5">
-                    Searching Google for live weather, advisories & travel facts...
-                  </span>
+              <div className="flex items-center gap-2.5">
+                <div className="w-6 h-6 rounded-full bg-[#e8f0fe] flex items-center justify-center shrink-0">
+                  <Sparkles className="w-3.5 h-3.5 text-[#1a73e8] animate-pulse" />
+                </div>
+                <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#1a73e8] animate-bounce [animation-delay:-0.3s]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#1a73e8] animate-bounce [animation-delay:-0.15s]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#1a73e8] animate-bounce" />
+                  <span className="ml-1">Thinking...</span>
                 </div>
               </div>
             )}
@@ -600,64 +421,38 @@ export const SmileAIAssistant: React.FC<SmileAIAssistantProps> = ({
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Suggested Prompts Carousel Shelf */}
-          {messages.length <= 2 && (
-            <div className="px-3.5 py-2 bg-slate-50 border-t border-slate-100 overflow-x-auto whitespace-nowrap scrollbar-none flex items-center gap-1.5">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0 mr-1">
-                Suggested:
-              </span>
-              {OFFICIAL_SUGGESTED_PROMPTS.map((prompt, pIdx) => (
-                <button
-                  key={pIdx}
-                  type="button"
-                  onClick={() => handleSendMessage(prompt)}
-                  className="bg-white text-slate-700 hover:text-[#082B59] text-[11px] font-medium py-1 px-2.5 rounded-full border border-slate-200 hover:border-cyan-400 shadow-2xs transition-all cursor-pointer shrink-0"
-                >
-                  {prompt}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Bottom Chat Input Form */}
+          {/* Clean Google-style Input Composer */}
           <div className="p-3 bg-white border-t border-slate-100">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 handleSendMessage();
               }}
-              className="flex items-center gap-2"
+              className="flex items-center gap-2 rounded-full bg-[#f0f4f9] px-3.5 py-1.5 border border-transparent focus-within:border-[#1a73e8]/40 focus-within:bg-white focus-within:shadow-xs transition-all"
             >
-              <div className="relative flex-1">
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={inputMessage}
-                  onChange={(e) => setInputMessage(e.target.value)}
-                  placeholder="Ask SMILE anything about travel…"
-                  className="w-full bg-slate-50 text-slate-900 placeholder:text-slate-400 text-xs sm:text-sm py-2.5 pl-3.5 pr-4 rounded-xl border border-slate-200 focus:border-[#08A9F7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#08A9F7]/20 transition-all"
-                />
-              </div>
+              <input
+                ref={inputRef}
+                type="text"
+                value={inputMessage}
+                onChange={(e) => setInputMessage(e.target.value)}
+                placeholder="Ask SMILE"
+                aria-label="Message SMILE AI"
+                className="flex-1 bg-transparent text-slate-900 placeholder:text-slate-500 text-[13.5px] py-1.5 focus:outline-none"
+              />
 
-              {/* Cyan Send Button */}
               <button
                 type="submit"
                 disabled={!inputMessage.trim() || isTyping}
-                aria-label="Send message to SMILE"
-                className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
+                aria-label="Send message"
+                className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shrink-0 ${
                   inputMessage.trim() && !isTyping
-                    ? 'bg-[#08A9F7] hover:bg-cyan-600 text-white shadow-xs hover:scale-105 active:scale-95'
-                    : 'bg-slate-100 text-slate-300 cursor-not-allowed'
+                    ? 'bg-[#1a73e8] hover:bg-[#1557b0] text-white cursor-pointer'
+                    : 'text-slate-400 cursor-not-allowed'
                 }`}
               >
-                <Send className="w-4 h-4" />
+                <Send className="w-3.5 h-3.5" />
               </button>
             </form>
-
-            <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400 px-1">
-              <span>SMILE AI · Personal Travel Assistant</span>
-              <span className="text-[9px]">Verified TripYehh bookings</span>
-            </div>
           </div>
         </div>
       )}
