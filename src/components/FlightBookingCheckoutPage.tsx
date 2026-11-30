@@ -692,20 +692,11 @@ export const FlightBookingCheckoutPage: React.FC<FlightBookingCheckoutPageProps>
             <button
               type="button"
               onClick={onBackToResults}
-              className="px-2.5 py-1 rounded-lg text-sky-200/90 hover:text-white hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer shrink-0"
+              aria-current="page"
+              className="px-2.5 py-1 rounded-lg text-white font-semibold bg-white/10 border border-white/15 hover:bg-white/15 transition-colors cursor-pointer shrink-0"
             >
               {toParts.city}
             </button>
-
-            <ChevronRight className="w-3.5 h-3.5 text-white/35 shrink-0" aria-hidden="true" />
-
-            <span
-              aria-current="page"
-              className="px-2.5 py-1 rounded-lg text-white font-semibold bg-white/10 border border-white/15 truncate max-w-[220px] sm:max-w-md lg:max-w-xl"
-              title={`${outboundAirline} · ${outboundFlightNo}`}
-            >
-              {outboundAirline} · {outboundFlightNo}
-            </span>
           </nav>
 
           {/* Travellers & Cabin Class cleanly placed at top right */}
@@ -857,13 +848,13 @@ export const FlightBookingCheckoutPage: React.FC<FlightBookingCheckoutPageProps>
                 aria-selected={requireCabinBag}
                 onClick={() => setRequireCabinBag((prev) => !prev)}
                 data-testid="baggage-filter-cabin"
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-normal border transition-all cursor-pointer ${
                   requireCabinBag
-                    ? 'bg-[#072a4f] border-[#072a4f] text-white shadow-xs'
-                    : 'bg-white border-slate-300/90 hover:border-slate-400 text-slate-800 shadow-2xs'
+                    ? 'bg-[#072a4f] border-[#072a4f] text-white shadow-xs font-medium'
+                    : 'bg-white border-slate-300/90 hover:border-slate-400 text-slate-700 shadow-2xs'
                 }`}
               >
-                <CabinBagIcon className="w-4 h-4 shrink-0" />
+                <CabinBagIcon className="w-4 h-4 shrink-0" strokeWidth={1.35} />
                 <span>Cabin Bag</span>
               </button>
 
@@ -873,13 +864,13 @@ export const FlightBookingCheckoutPage: React.FC<FlightBookingCheckoutPageProps>
                 aria-selected={requireCheckInBag}
                 onClick={() => setRequireCheckInBag((prev) => !prev)}
                 data-testid="baggage-filter-checkin"
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-normal border transition-all cursor-pointer ${
                   requireCheckInBag
-                    ? 'bg-[#072a4f] border-[#072a4f] text-white shadow-xs'
-                    : 'bg-white border-slate-300/90 hover:border-slate-400 text-slate-800 shadow-2xs'
+                    ? 'bg-[#072a4f] border-[#072a4f] text-white shadow-xs font-medium'
+                    : 'bg-white border-slate-300/90 hover:border-slate-400 text-slate-700 shadow-2xs'
                 }`}
               >
-                <CheckInBagIcon className="w-4 h-4 shrink-0" />
+                <CheckInBagIcon className="w-4 h-4 shrink-0" strokeWidth={1.35} />
                 <span>Checked Bag</span>
               </button>
             </div>
@@ -1072,36 +1063,36 @@ export const FlightBookingCheckoutPage: React.FC<FlightBookingCheckoutPageProps>
                               </div>
 
                               <div className="flex items-center justify-between gap-3">
-                                <span className="inline-flex items-center gap-2 font-medium text-slate-700">
-                                  <CabinBagIcon className="w-4 h-4 text-slate-700 shrink-0" />
+                                <span className="inline-flex items-center gap-2 font-normal text-slate-700">
+                                  <CabinBagIcon className="w-4 h-4 text-slate-600 shrink-0" strokeWidth={1.35} />
                                   <span>Cabin bag</span>
                                 </span>
                                 {deal.hasCabinBag ? (
-                                  <span className="inline-flex items-center gap-1 font-bold text-slate-800">
-                                    <Check className="w-4 h-4 text-slate-700 stroke-[2.5]" />
+                                  <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+                                    <Check className="w-4 h-4 text-slate-700 stroke-[2]" />
                                     <span>Included</span>
                                   </span>
                                 ) : (
-                                  <span className="inline-flex items-center gap-1 font-semibold text-slate-500">
-                                    <X className="w-4 h-4 text-slate-500 stroke-[2.5]" />
+                                  <span className="inline-flex items-center gap-1 font-normal text-slate-500">
+                                    <X className="w-4 h-4 text-slate-500 stroke-[2]" />
                                     <span>Not included</span>
                                   </span>
                                 )}
                               </div>
 
                               <div className="flex items-center justify-between gap-3">
-                                <span className="inline-flex items-center gap-2 font-medium text-slate-700">
-                                  <CheckInBagIcon className="w-4 h-4 text-slate-700 shrink-0" />
+                                <span className="inline-flex items-center gap-2 font-normal text-slate-700">
+                                  <CheckInBagIcon className="w-4 h-4 text-slate-600 shrink-0" strokeWidth={1.35} />
                                   <span>Checked bag</span>
                                 </span>
                                 {deal.hasCheckInBag ? (
-                                  <span className="inline-flex items-center gap-1 font-bold text-slate-800">
-                                    <Check className="w-4 h-4 text-slate-700 stroke-[2.5]" />
+                                  <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+                                    <Check className="w-4 h-4 text-slate-700 stroke-[2]" />
                                     <span>Included</span>
                                   </span>
                                 ) : (
-                                  <span className="inline-flex items-center gap-1 font-semibold text-slate-500">
-                                    <X className="w-4 h-4 text-slate-500 stroke-[2.5]" />
+                                  <span className="inline-flex items-center gap-1 font-normal text-slate-500">
+                                    <X className="w-4 h-4 text-slate-500 stroke-[2]" />
                                     <span>Not included</span>
                                   </span>
                                 )}

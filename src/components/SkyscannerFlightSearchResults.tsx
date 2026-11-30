@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Plane,
   Calendar,
@@ -32,6 +32,7 @@ import {
   Briefcase,
 } from 'lucide-react';
 import {
+  ASSETS,
   CityOption,
   CurrencyCode,
   TripType,
@@ -47,10 +48,64 @@ import {
 } from '../utils/internationalFlightRoutes';
 import {
   classifyFlightBaggage,
+  DestinationHotelImageKey,
+  DURATION_SLIDER_MAX_MINS,
+  DURATION_SLIDER_MIN_MINS,
+  DURATION_SLIDER_STEP_MINS,
+  FlightSortOption,
+  formatDurationHoursLabel,
+  getAvailableAirlinesFromPool,
+  getDestinationHotelsMetadata,
+  matchesDurationFilters,
   matchesSidebarBaggageFilters,
+  sortFlightsByOption,
 } from '../utils/flightResultsFilterUtils';
-import { FlightOffersSlideshow } from './FlightOffersSlideshow';
+import { AirlineLogoSvg } from './AirlineLogoSvg';
+import { CabsOffersSlideshow, FlightOffersSlideshow } from './FlightOffersSlideshow';
 import { FlightRightVerticalAds } from './FlightRightVerticalAds';
+import hotelPoolImg from '../assets/images/hotel_gallery_exterior_pool_1795360066864.jpg';
+import hotelLobbyImg from '../assets/images/hotel_gallery_lobby_lounge_1795360057197.jpg';
+import hotelSuiteImg from '../assets/images/hotel_gallery_suite_interior_1795360052553.jpg';
+import hotelDiningImg from '../assets/images/hotel_gallery_dining_terrace_1795360101868.jpg';
+
+const DESTINATION_HOTEL_IMAGES: Record<DestinationHotelImageKey, string> = {
+  goa: ASSETS.goa,
+  bali: ASSETS.bali,
+  dubai: ASSETS.dubai,
+  singapore: ASSETS.singapore,
+  bangkok: ASSETS.bangkok,
+  paris: ASSETS.paris,
+  maldives: ASSETS.maldives,
+  udaipur: ASSETS.udaipur,
+  manali: ASSETS.manali,
+  pool: hotelPoolImg,
+  lobby: hotelLobbyImg,
+  suite: hotelSuiteImg,
+  dining: hotelDiningImg,
+};
+
+const FlightTrackPlaneIcon: React.FC<{
+  className?: string;
+  strokeWidth?: number;
+  fill?: string;
+}> = ({
+  className = 'w-[17px] h-[17px] text-slate-500 shrink-0',
+  strokeWidth = 1.35,
+  fill = 'none',
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill={fill}
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M21.2 12c0 .65-.9 1.15-2.1 1.25l-4.6.35-4.3 6.2H8.4l2.1-6.05-4.4-.25-1.95 2.4H2.7l1.15-3.9L2.7 8.1h1.45l1.95 2.4 4.4-.25L8.4 4.2h1.8l4.3 6.2 4.6.35c1.2.1 2.1.6 2.1 1.25Z" />
+  </svg>
+);
 
 export interface SkyscannerFlight {
   id: string;
@@ -639,9 +694,11 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
   ]);
   const [greenerOnly, setGreenerOnly] = useState<boolean>(false);
   const [selectedBaggage, setSelectedBaggage] = useState<string[]>([]);
+  const [maxDurationMins, setMaxDurationMins] = useState<number | null>(null);
+  const [maxLayoverMins, setMaxLayoverMins] = useState<number | null>(null);
 
-  // Sorting
-  const [sortBy, setSortBy] = useState<'best' | 'cheapest' | 'fastest' | 'departure'>('cheapest');
+  // Sorting (Recommended selected by default on open)
+  const [sortBy, setSortBy] = useState<FlightSortOption>('best');
   const [openSortDropdown, setOpenSortDropdown] = useState<boolean>(false);
 
   // Search Bar Expanders / Dropdowns
@@ -649,8 +706,11 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
   const [openCalendarDropdown, setOpenCalendarDropdown] = useState<'departure' | 'return' | null>(null);
   const [openTravellersDropdown, setOpenTravellersDropdown] = useState<boolean>(false);
 
-  // Pagination / Load More
+  // Pagination / Auto-load on scroll
   const [visibleCount, setVisibleCount] = useState<number>(6);
+  const [isLoadingMoreFlights, setIsLoadingMoreFlights] = useState<boolean>(false);
+  const scrollSentinelRef = useRef<HTMLDivElement | null>(null);
+  const isLoadingMoreRef = useRef<boolean>(false);
 
   // Aviationstack Live Flights API Integration
   const [liveFlights, setLiveFlights] = useState<SkyscannerFlight[] | null>(null);
@@ -837,9 +897,68 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
     }
   };
 
+  const activeFlightPool = useMemo(
+    () => (liveFlights && liveFlights.length > 0 ? liveFlights : SKY_FLIGHT_CATALOG),
+    [liveFlights]
+  );
+
+  const availableAirlines = useMemo(
+    () => getAvailableAirlinesFromPool(activeFlightPool),
+    [activeFlightPool]
+  );
+
+  const availableAirlineNames = useMemo(
+    () => availableAirlines.map((a) => a.name),
+    [availableAirlines]
+  );
+
+  useEffect(() => {
+    setSelectedAirlines(availableAirlineNames);
+  }, [availableAirlineNames]);
+
+  useEffect(() => {
+    setMaxDurationMins(null);
+    setMaxLayoverMins(null);
+    setVisibleCount(6);
+    setIsLoadingMoreFlights(false);
+    isLoadingMoreRef.current = false;
+  }, [appliedFromCity.code, appliedToCity.code]);
+
+  const effectiveMaxDurationMins =
+    maxDurationMins === null
+      ? DURATION_SLIDER_MAX_MINS
+      : Math.min(
+          DURATION_SLIDER_MAX_MINS,
+          Math.max(DURATION_SLIDER_MIN_MINS, maxDurationMins)
+        );
+
+  const effectiveMaxLayoverMins =
+    maxLayoverMins === null
+      ? DURATION_SLIDER_MAX_MINS
+      : Math.min(
+          DURATION_SLIDER_MAX_MINS,
+          Math.max(DURATION_SLIDER_MIN_MINS, maxLayoverMins)
+        );
+
+  const durationRangeSpan = DURATION_SLIDER_MAX_MINS - DURATION_SLIDER_MIN_MINS;
+  const durationPct = Math.min(
+    100,
+    Math.max(
+      0,
+      ((effectiveMaxDurationMins - DURATION_SLIDER_MIN_MINS) / durationRangeSpan) * 100
+    )
+  );
+
+  const layoverPct = Math.min(
+    100,
+    Math.max(
+      0,
+      ((effectiveMaxLayoverMins - DURATION_SLIDER_MIN_MINS) / durationRangeSpan) * 100
+    )
+  );
+
   // Filtered & Sorted Flights (uses applied search state only)
   const filteredFlights = useMemo(() => {
-    const activeFlightPool = liveFlights && liveFlights.length > 0 ? liveFlights : SKY_FLIGHT_CATALOG;
     let list = activeFlightPool.filter((fl) => {
       // Direct only toggle (applied only after clicking Search)
       if (appliedDirectOnly && fl.stops !== 'Direct') return false;
@@ -855,12 +974,11 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
         if (!matchDir && !matchOne && !matchTwo) return false;
       }
 
-      // Airlines filter (only filter airlines present in sidebar list, or all if user unchecks)
-      const sidebarAirlines = ['British Airways', 'Virgin Atlantic', 'Delta Air Lines', 'Norse Atlantic', 'Emirates', 'Lufthansa', 'IndiGo', 'Air India', 'Vistara', 'Akasa Air', 'SpiceJet'];
+      // Airlines filter (only filter airlines available in the active pool)
       if (selectedAirlines.length === 0) {
         return false;
       }
-      if (sidebarAirlines.includes(fl.airline) && !selectedAirlines.includes(fl.airline)) {
+      if (availableAirlineNames.includes(fl.airline) && !selectedAirlines.includes(fl.airline)) {
         return false;
       }
 
@@ -871,6 +989,11 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
 
       // Baggage filter (sidebar)
       if (!matchesSidebarBaggageFilters(fl.baggage, selectedBaggage)) {
+        return false;
+      }
+
+      // Duration & Layover duration filters
+      if (!matchesDurationFilters(fl, maxDurationMins, maxLayoverMins)) {
         return false;
       }
 
@@ -890,19 +1013,51 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
     });
 
     // Sorting
-    return list.sort((a, b) => {
-      if (sortBy === 'cheapest') return a.priceInr - b.priceInr;
-      if (sortBy === 'fastest') return a.durationMins - b.durationMins;
-      if (sortBy === 'departure') return a.depTime.localeCompare(b.depTime);
-      // 'best' - balance between rating, direct flight, and price
-      if (sortBy === 'best') {
-        const scoreA = (a.stopsCount === 0 ? 1000 : 0) + a.rating * 100 - a.priceInr / 50;
-        const scoreB = (b.stopsCount === 0 ? 1000 : 0) + b.rating * 100 - b.priceInr / 50;
-        return scoreB - scoreA;
+    return sortFlightsByOption(list, sortBy);
+  }, [activeFlightPool, availableAirlineNames, appliedDirectOnly, selectedStops, selectedAirlines, greenerOnly, selectedBaggage, maxDurationMins, maxLayoverMins, selectedDepTimes, sortBy]);
+
+  useEffect(() => {
+    const sentinel = scrollSentinelRef.current;
+    if (!sentinel || isLiveLoading || isReturnLoading || visibleCount >= filteredFlights.length) {
+      return;
+    }
+
+    let timerId: number | undefined;
+    const triggerLoadMore = () => {
+      if (isLoadingMoreRef.current) return;
+      isLoadingMoreRef.current = true;
+      setIsLoadingMoreFlights(true);
+      timerId = window.setTimeout(() => {
+        setVisibleCount((prev) => Math.min(filteredFlights.length, prev + 6));
+        setIsLoadingMoreFlights(false);
+        isLoadingMoreRef.current = false;
+      }, 320);
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          triggerLoadMore();
+        }
+      },
+      { rootMargin: '240px 0px' }
+    );
+
+    observer.observe(sentinel);
+    return () => {
+      observer.disconnect();
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+        isLoadingMoreRef.current = false;
+        setIsLoadingMoreFlights(false);
       }
-      return a.priceInr - b.priceInr;
-    });
-  }, [liveFlights, appliedDirectOnly, selectedStops, selectedAirlines, greenerOnly, selectedBaggage, selectedDepTimes, sortBy]);
+    };
+  }, [visibleCount, filteredFlights.length, isLiveLoading, isReturnLoading]);
+
+  const destinationHotels = useMemo(
+    () => getDestinationHotelsMetadata(appliedToCity.city, appliedToCity.code),
+    [appliedToCity.city, appliedToCity.code]
+  );
 
   // Handlers
   const handleResetFilters = () => {
@@ -911,19 +1066,9 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
     setSelectedStops(['direct', '1-stop']);
     setSelectedDepTimes([]);
     setSelectedBaggage([]);
-    setSelectedAirlines([
-      'British Airways',
-      'Virgin Atlantic',
-      'Delta Air Lines',
-      'Norse Atlantic',
-      'Emirates',
-      'Lufthansa',
-      'IndiGo',
-      'Air India',
-      'Vistara',
-      'Akasa Air',
-      'SpiceJet',
-    ]);
+    setMaxDurationMins(null);
+    setMaxLayoverMins(null);
+    setSelectedAirlines(availableAirlineNames);
     setGreenerOnly(false);
     onNotify('Filters Reset', 'All airline and timing filters have been restored.', 'info');
   };
@@ -1428,7 +1573,7 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
           {/* ===============================================================
               LEFT COLUMN: FILTERS SIDEBAR (OPEN ON GREY PAGE - NO BOX)
           =============================================================== */}
-          <aside className="space-y-5 min-w-0">
+          <aside className="flex flex-col gap-5 min-w-0 lg:self-stretch">
             {/* Hotel & Flight Advertisement Slideshow */}
             <FlightOffersSlideshow onNotify={onNotify} />
 
@@ -1501,6 +1646,7 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                       <button
                         key={slot.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => {
                           if (active) {
                             setSelectedDepTimes(selectedDepTimes.filter((x) => x !== slot.id));
@@ -1508,15 +1654,15 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                             setSelectedDepTimes([...selectedDepTimes, slot.id]);
                           }
                         }}
-                        className={`p-2 rounded-xl text-center transition-all cursor-pointer ${
+                        className={`p-2 rounded-xl text-center transition-all cursor-pointer border ${
                           active
-                            ? 'bg-blue-600 text-white shadow-xs'
-                            : 'bg-slate-200/80 hover:bg-slate-200 text-slate-800 border border-slate-300/80'
+                            ? 'bg-blue-500/12 hover:bg-blue-500/18 text-blue-700 border-blue-600 shadow-2xs'
+                            : 'bg-slate-200/80 hover:bg-slate-200 text-slate-800 border-slate-300/80'
                         }`}
                       >
-                        <Icon className="w-3.5 h-3.5 mx-auto mb-1" />
+                        <Icon className={`w-3.5 h-3.5 mx-auto mb-1 ${active ? 'text-blue-600' : ''}`} />
                         <div className="text-[11px] font-bold leading-tight">{slot.label}</div>
-                        <div className={`text-[9px] ${active ? 'text-blue-100' : 'text-slate-500'}`}>
+                        <div className={`text-[9px] font-medium ${active ? 'text-blue-700' : 'text-slate-500'}`}>
                           {slot.hours}
                         </div>
                       </button>
@@ -1525,28 +1671,186 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                 </div>
               </div>
 
-              {/* 3. AIRLINES */}
+              {/* 3. DURATION (Flight duration & Layover duration sliders with airplane handles) */}
+              <div className="pt-3 border-t border-slate-300/70 space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                    DURATION
+                  </span>
+                  {(maxDurationMins !== null || maxLayoverMins !== null) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMaxDurationMins(null);
+                        setMaxLayoverMins(null);
+                      }}
+                      className="text-[11px] font-bold text-blue-700 hover:text-blue-800 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                {/* Strip 1: Flight Duration */}
+                <div className="space-y-1">
+                  <span className="block text-xs font-semibold text-slate-800">
+                    Flight duration
+                  </span>
+                  <div className="relative h-7 flex items-center select-none">
+                    <div className="w-full h-1 rounded-full bg-slate-200 overflow-hidden">
+                      <div
+                        className="h-full bg-blue-600 rounded-l-full"
+                        style={{
+                          width:
+                            durationPct <= 0
+                              ? '0px'
+                              : `calc(8px + (100% - 16px) * ${durationPct / 100} - 1px)`,
+                        }}
+                      />
+                    </div>
+                    <div
+                      className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 flex items-center justify-center pointer-events-none"
+                      style={{
+                        left: `calc(8px + (100% - 16px) * ${durationPct / 100})`,
+                      }}
+                    >
+                      <FlightTrackPlaneIcon
+                        className="w-[19px] h-[19px] text-blue-600 drop-shadow-[0_1px_2px_rgba(37,99,235,0.18)]"
+                        strokeWidth={1.45}
+                        fill="#ffffff"
+                      />
+                    </div>
+                    <input
+                      type="range"
+                      min={DURATION_SLIDER_MIN_MINS}
+                      max={DURATION_SLIDER_MAX_MINS}
+                      step={DURATION_SLIDER_STEP_MINS}
+                      value={effectiveMaxDurationMins}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setMaxDurationMins(
+                          val >= DURATION_SLIDER_MAX_MINS ? null : val
+                        );
+                      }}
+                      aria-label="Maximum flight duration"
+                      data-testid="flight-duration-slider"
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-grab active:cursor-grabbing z-10"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-medium tabular-nums">
+                    <span
+                      className={
+                        effectiveMaxDurationMins === DURATION_SLIDER_MIN_MINS
+                          ? 'font-bold text-blue-700'
+                          : 'text-slate-500'
+                      }
+                    >
+                      1h
+                    </span>
+                    {effectiveMaxDurationMins > DURATION_SLIDER_MIN_MINS &&
+                      effectiveMaxDurationMins < DURATION_SLIDER_MAX_MINS && (
+                        <span className="font-bold text-blue-700">
+                          {formatDurationHoursLabel(effectiveMaxDurationMins)}
+                        </span>
+                      )}
+                    <span
+                      className={
+                        effectiveMaxDurationMins === DURATION_SLIDER_MAX_MINS
+                          ? 'font-bold text-blue-700'
+                          : 'text-slate-500'
+                      }
+                    >
+                      24h
+                    </span>
+                  </div>
+                </div>
+
+                {/* Strip 2: Layover Duration */}
+                <div className="space-y-1">
+                  <span className="block text-xs font-semibold text-slate-800">
+                    Layover duration
+                  </span>
+                  <div className="relative h-7 flex items-center select-none">
+                    <div className="w-full h-1 rounded-full bg-slate-200 overflow-hidden">
+                      <div
+                        className="h-full bg-blue-600 rounded-l-full"
+                        style={{
+                          width:
+                            layoverPct <= 0
+                              ? '0px'
+                              : `calc(8px + (100% - 16px) * ${layoverPct / 100} - 1px)`,
+                        }}
+                      />
+                    </div>
+                    <div
+                      className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 flex items-center justify-center pointer-events-none"
+                      style={{
+                        left: `calc(8px + (100% - 16px) * ${layoverPct / 100})`,
+                      }}
+                    >
+                      <FlightTrackPlaneIcon
+                        className="w-[19px] h-[19px] text-blue-600 drop-shadow-[0_1px_2px_rgba(37,99,235,0.18)]"
+                        strokeWidth={1.45}
+                        fill="#ffffff"
+                      />
+                    </div>
+                    <input
+                      type="range"
+                      min={DURATION_SLIDER_MIN_MINS}
+                      max={DURATION_SLIDER_MAX_MINS}
+                      step={DURATION_SLIDER_STEP_MINS}
+                      value={effectiveMaxLayoverMins}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setMaxLayoverMins(
+                          val >= DURATION_SLIDER_MAX_MINS ? null : val
+                        );
+                      }}
+                      aria-label="Maximum layover duration"
+                      data-testid="layover-duration-slider"
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-grab active:cursor-grabbing z-10"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-medium tabular-nums">
+                    <span
+                      className={
+                        effectiveMaxLayoverMins === DURATION_SLIDER_MIN_MINS
+                          ? 'font-bold text-blue-700'
+                          : 'text-slate-500'
+                      }
+                    >
+                      1h
+                    </span>
+                    {effectiveMaxLayoverMins > DURATION_SLIDER_MIN_MINS &&
+                      effectiveMaxLayoverMins < DURATION_SLIDER_MAX_MINS && (
+                        <span className="font-bold text-blue-700">
+                          {formatDurationHoursLabel(effectiveMaxLayoverMins)}
+                        </span>
+                      )}
+                    <span
+                      className={
+                        effectiveMaxLayoverMins === DURATION_SLIDER_MAX_MINS
+                          ? 'font-bold text-blue-700'
+                          : 'text-slate-500'
+                      }
+                    >
+                      24h
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. AIRLINES (Available Airlines Only) */}
               <div className="pt-3 border-t border-slate-300/70">
                 <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mb-2">
                   AIRLINES
                 </span>
-                <div className="space-y-2 text-xs">
-                  {[
-                    { name: 'Emirates', price: 24900 },
-                    { name: 'Lufthansa', price: 29800 },
-                    { name: 'British Airways', price: 32250 },
-                    { name: 'Virgin Atlantic', price: 34700 },
-                    { name: 'Delta Air Lines', price: 29150 },
-                    { name: 'Norse Atlantic', price: 26800 },
-                    { name: 'IndiGo', price: 3850 },
-                    { name: 'Air India', price: 4120 },
-                    { name: 'Vistara', price: 4650 },
-                    { name: 'Akasa Air', price: 3299 },
-                  ].map((air) => {
+                <div className="space-y-2 text-xs" data-testid="sidebar-airlines-list">
+                  {availableAirlines.map((air) => {
                     const checked = selectedAirlines.includes(air.name);
                     return (
                       <label key={air.name} className="flex items-center justify-between cursor-pointer select-none py-0.5">
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex items-center gap-2 min-w-0">
                           <input
                             type="checkbox"
                             checked={checked}
@@ -1557,11 +1861,12 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                                 setSelectedAirlines([...selectedAirlines, air.name]);
                               }
                             }}
-                            className="w-4 h-4 rounded text-blue-600 accent-blue-600 cursor-pointer"
+                            className="w-4 h-4 rounded text-blue-600 accent-blue-600 cursor-pointer shrink-0"
                           />
-                          <span className="font-semibold text-slate-800">{air.name}</span>
+                          <AirlineLogoSvg airline={air.name} className="w-5 h-5 shrink-0" />
+                          <span className="font-semibold text-slate-800 truncate">{air.name}</span>
                         </div>
-                        <span className="font-price text-slate-900 font-medium">
+                        <span className="font-price text-slate-900 font-medium shrink-0 ml-2">
                           {formatPrice(air.price, currency)}
                         </span>
                       </label>
@@ -1624,19 +1929,48 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                 </div>
               </div>
             </div>
+
+            {/* Bottom Cabs Advertisement Slideshow */}
+            <div className="mt-auto pt-3">
+              <CabsOffersSlideshow
+                onNotify={onNotify}
+                onOpenCabs={() => {
+                  onChangeCategory?.('cabs');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+              />
+            </div>
           </aside>
 
           {/* ===============================================================
               CENTER COLUMN: RESULTS, TABS & FLIGHT CARDS
           =============================================================== */}
           <div className="min-w-0 space-y-4">
-            {/* Results Header: Count & Sort Dropdown */}
-            <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
-              <div>
-                Showing <strong className="text-slate-900">{filteredFlights.length} flights</strong> from{' '}
-                <span className="font-semibold">{appliedFromCity.city}</span> to{' '}
-                <span className="font-semibold">{appliedToCity.city}</span>
-              </div>
+            {/* Results Header: Flying Plane Loader OR Count & Sort Dropdown */}
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 min-h-[34px]">
+              {isLiveLoading || isReturnLoading ? (
+                <div
+                  data-testid="flight-loading-plane-track"
+                  aria-label="Loading flights"
+                  className="relative h-7 flex-1 min-w-[200px] max-w-[420px] overflow-hidden flex items-center"
+                >
+                  <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[1.5px] bg-gradient-to-r from-[#cfdce9]/45 via-[#9db4cb]/65 to-transparent rounded-full" />
+                  <div className="flight-loading-glider absolute left-0 top-1/2 flex items-center pointer-events-none">
+                    <div className="relative flex items-center">
+                      <div className="w-24 sm:w-28 h-3 rounded-full bg-gradient-to-r from-transparent via-[#9bb3cb]/35 to-[#557494]/50 blur-[2px] -mr-2" />
+                      <div className="absolute right-1.5 -top-0.5 w-16 sm:w-20 h-[1.5px] rounded-full bg-gradient-to-r from-transparent via-[#8ca5be]/75 to-[#557494]/90" />
+                      <div className="absolute right-1 bottom-0.5 w-12 sm:w-14 h-[1.5px] rounded-full bg-gradient-to-r from-transparent via-[#a7bdd3]/65 to-[#557494]/80" />
+                    </div>
+                    <Plane className="w-5 h-5 text-[#557494] fill-[#557494] rotate-45 shrink-0 drop-shadow-[0_3px_5px_rgba(85,116,148,0.35)]" />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  Showing <strong className="text-slate-900">{filteredFlights.length} flights</strong> from{' '}
+                  <span className="font-semibold">{appliedFromCity.city}</span> to{' '}
+                  <span className="font-semibold">{appliedToCity.city}</span>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center gap-2.5">
                 <div className="relative">
@@ -1647,13 +1981,19 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                   >
                   <span className="text-slate-500 font-medium">Sort by</span>
                   <span className="font-bold text-slate-900">
-                    {sortBy === 'cheapest'
-                      ? 'Cheapest First'
+                    {sortBy === 'early-departure'
+                      ? 'Early Departure'
+                      : sortBy === 'late-departure'
+                      ? 'Late Departure'
+                      : sortBy === 'early-arrival'
+                      ? 'Early Arrival'
+                      : sortBy === 'late-arrival'
+                      ? 'Late Arrival'
                       : sortBy === 'best'
                       ? 'Recommended'
-                      : sortBy === 'fastest'
-                      ? 'Fastest Route'
-                      : 'Earliest Departure'}
+                      : sortBy === 'cheapest'
+                      ? 'Cheapest'
+                      : 'Fastest'}
                   </span>
                   <ChevronDown
                     className={`w-3.5 h-3.5 text-slate-500 transition-transform duration-150 ${
@@ -1670,10 +2010,10 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                     />
                     <div className="absolute right-0 top-full mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-40 animate-in fade-in">
                       {[
-                        { id: 'cheapest' as const, label: 'Cheapest First' },
-                        { id: 'best' as const, label: 'Recommended' },
-                        { id: 'fastest' as const, label: 'Fastest Route' },
-                        { id: 'departure' as const, label: 'Earliest Departure' },
+                        { id: 'early-departure' as const, label: 'Early Departure' },
+                        { id: 'late-departure' as const, label: 'Late Departure' },
+                        { id: 'early-arrival' as const, label: 'Early Arrival' },
+                        { id: 'late-arrival' as const, label: 'Late Arrival' },
                       ].map((opt) => {
                         const isActive = sortBy === opt.id;
                         return (
@@ -1774,11 +2114,11 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                 {[0, 1, 2].map((skeletonIdx) => (
                   <div
                     key={skeletonIdx}
-                    className="bg-white rounded-2xl border border-slate-200/90 px-5 py-5 sm:px-7 sm:py-6 shadow-xs"
+                    className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden flex flex-col md:flex-row"
                   >
-                    <div className="h-3.5 w-28 hotel-skeleton-shimmer rounded mb-4" />
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
-                      <div className="flex-1 flex items-center gap-4 sm:gap-5">
+                    <div className="flex-1 min-w-0 px-5 py-5 sm:px-7 sm:py-6">
+                      <div className="h-3.5 w-28 hotel-skeleton-shimmer rounded mb-4" />
+                      <div className="flex items-center gap-4 sm:gap-5">
                         <div className="w-11 h-11 rounded-xl hotel-skeleton-shimmer shrink-0" />
                         <div className="w-16 space-y-2">
                           <div className="h-5 hotel-skeleton-shimmer rounded" />
@@ -1794,13 +2134,15 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                           <div className="h-3 w-10 hotel-skeleton-shimmer rounded ml-auto" />
                         </div>
                       </div>
-                      <div className="md:w-[245px] xl:w-[270px] flex items-center justify-between md:justify-end gap-4 md:border-l border-slate-100 md:pl-5 xl:pl-6">
-                        <div className="space-y-2">
-                          <div className="h-7 w-24 hotel-skeleton-shimmer rounded" />
-                          <div className="h-3 w-28 hotel-skeleton-shimmer rounded" />
-                        </div>
-                        <div className="h-11 w-24 hotel-skeleton-shimmer rounded-xl" />
+                    </div>
+                    <div className="hidden md:block w-px bg-slate-300/80 my-3.5 shrink-0" aria-hidden="true" />
+                    <div className="md:hidden h-px bg-slate-300/80 mx-5" aria-hidden="true" />
+                    <div className="md:w-[265px] xl:w-[295px] shrink-0 flex items-center justify-between md:justify-end gap-4 px-5 py-4 md:px-5 xl:px-6 md:py-6">
+                      <div className="space-y-2">
+                        <div className="h-7 w-24 hotel-skeleton-shimmer rounded" />
+                        <div className="h-3 w-28 hotel-skeleton-shimmer rounded" />
                       </div>
+                      <div className="h-11 w-24 hotel-skeleton-shimmer rounded-xl" />
                     </div>
                   </div>
                 ))}
@@ -1843,11 +2185,12 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                     <div
                       key={flight.id}
                       data-testid={`flight-result-card-${flight.id}`}
-                      className="bg-white rounded-2xl border border-slate-200/90 px-5 pt-3.5 pb-5 sm:px-7 sm:pt-4 sm:pb-5 shadow-xs hover:shadow-md transition-shadow relative"
+                      className="bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md transition-shadow relative overflow-hidden flex flex-col md:flex-row"
                     >
-                      {/* Top Row: Airline Name (higher, smaller, lighter) & Baggage Info */}
-                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 md:gap-5 xl:gap-6 mb-2.5">
-                        <div className="flex-1 min-w-0 flex flex-wrap items-center justify-between gap-2">
+                      {/* Left Column: Airline Header + Flight Legs */}
+                      <div className="flex-1 min-w-0 px-5 pt-3.5 pb-5 sm:px-7 sm:pt-4 sm:pb-5">
+                        {/* Top Row: Airline Name & Baggage Info */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                           <div className="text-xs font-medium text-slate-700 tracking-tight leading-tight">
                             {airlineHeading}
                           </div>
@@ -1865,40 +2208,100 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                             <span>{baggageInfo.badgeLabel}</span>
                           </span>
                         </div>
-                        <div className="hidden md:block md:w-[245px] xl:w-[270px] shrink-0" />
-                      </div>
 
-                      {/* Main Flight Layout: Left Logo + Timings aligned horizontally with Right Price + CTA */}
-                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 md:gap-5 xl:gap-6">
-                        {/* Left Side: Legs Container */}
-                        <div className="flex-1 min-w-0">
-                          <div className="space-y-4">
-                            {/* Outbound Leg */}
+                        <div className="space-y-4">
+                          {/* Outbound Leg */}
+                          <div className="flex items-center gap-4 sm:gap-5">
+                            {/* Airline Badge */}
+                            <div className="w-11 shrink-0 flex items-center justify-center">
+                              <div
+                                className={`w-11 h-11 rounded-xl ${flight.badgeBg} text-white font-extrabold flex items-center justify-center text-sm shrink-0 shadow-2xs`}
+                              >
+                                {flight.badgeCode}
+                              </div>
+                            </div>
+
+                            {/* Departure */}
+                            <div className="w-[72px] sm:w-[80px] shrink-0 text-left">
+                              <div className="font-price font-medium text-slate-900 text-xl sm:text-[22px] leading-none">
+                                {flight.depTime}
+                              </div>
+                              <div className="text-xs font-bold text-slate-500 mt-1.5">{appliedFromCity.code}</div>
+                            </div>
+
+                            {/* Flight Center Line Track */}
+                            <div className="flex-1 flex flex-col items-center min-w-[100px] max-w-[340px]">
+                              <span className="text-xs font-medium text-slate-500 leading-none">{flight.duration}</span>
+                              <div className="relative w-full flex items-center my-2">
+                                <div className="flex-1 h-[1.5px] bg-slate-300 relative flex items-center justify-center">
+                                  {isOutboundStoppage && (
+                                    flight.stopsCount >= 2 ? (
+                                      <div className="flex items-center justify-evenly w-full px-4">
+                                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500 border-2 border-white shadow-2xs" />
+                                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500 border-2 border-white shadow-2xs" />
+                                      </div>
+                                    ) : (
+                                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500 border-2 border-white shadow-2xs" />
+                                    )
+                                  )}
+                                </div>
+                                <FlightTrackPlaneIcon className="w-[17px] h-[17px] text-slate-500 ml-1 shrink-0" />
+                              </div>
+                              <span
+                                className={`text-xs font-bold leading-none text-center ${
+                                  isOutboundStoppage ? 'text-amber-700' : 'text-emerald-600'
+                                }`}
+                              >
+                                {outboundStopLabel}
+                              </span>
+                              {flight.selfTransfer && (
+                                <span className="text-[10px] font-semibold text-slate-600 mt-1 leading-none">
+                                  Self-transfer
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Arrival */}
+                            <div className="w-[72px] sm:w-[80px] shrink-0 text-right">
+                              <div className="font-price font-medium text-slate-900 text-xl sm:text-[22px] leading-none flex items-center justify-end">
+                                <span>{flight.arrTime}</span>
+                                {flight.daysLater && (
+                                  <sup className="text-[10px] text-red-600 font-bold ml-0.5">
+                                    +{flight.daysLater}
+                                  </sup>
+                                )}
+                              </div>
+                              <div className="text-xs font-bold text-slate-500 mt-1.5">{appliedToCity.code}</div>
+                            </div>
+                          </div>
+
+                          {/* Return Leg (if Round-Trip) */}
+                          {isAppliedRoundTrip && returnFlight && (
                             <div className="flex items-center gap-4 sm:gap-5">
                               {/* Airline Badge */}
                               <div className="w-11 shrink-0 flex items-center justify-center">
                                 <div
-                                  className={`w-11 h-11 rounded-xl ${flight.badgeBg} text-white font-extrabold flex items-center justify-center text-sm shrink-0 shadow-2xs`}
+                                  className={`w-11 h-11 rounded-xl ${returnFlight.badgeBg} text-white font-extrabold flex items-center justify-center text-sm shrink-0 shadow-2xs`}
                                 >
-                                  {flight.badgeCode}
+                                  {returnFlight.badgeCode}
                                 </div>
                               </div>
 
                               {/* Departure */}
                               <div className="w-[72px] sm:w-[80px] shrink-0 text-left">
                                 <div className="font-price font-medium text-slate-900 text-xl sm:text-[22px] leading-none">
-                                  {flight.depTime}
+                                  {returnFlight.depTime}
                                 </div>
-                                <div className="text-xs font-bold text-slate-500 mt-1.5">{appliedFromCity.code}</div>
+                                <div className="text-xs font-bold text-slate-500 mt-1.5">{appliedToCity.code}</div>
                               </div>
 
                               {/* Flight Center Line Track */}
                               <div className="flex-1 flex flex-col items-center min-w-[100px] max-w-[340px]">
-                                <span className="text-xs font-medium text-slate-500 leading-none">{flight.duration}</span>
+                                <span className="text-xs font-medium text-slate-500 leading-none">{returnFlight.duration}</span>
                                 <div className="relative w-full flex items-center my-2">
                                   <div className="flex-1 h-[1.5px] bg-slate-300 relative flex items-center justify-center">
-                                    {isOutboundStoppage && (
-                                      flight.stopsCount >= 2 ? (
+                                    {isReturnStoppage && (
+                                      returnFlight.stopsCount >= 2 ? (
                                         <div className="flex items-center justify-evenly w-full px-4">
                                           <span className="w-2.5 h-2.5 rounded-full bg-amber-500 border-2 border-white shadow-2xs" />
                                           <span className="w-2.5 h-2.5 rounded-full bg-amber-500 border-2 border-white shadow-2xs" />
@@ -1908,124 +2311,61 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
                                       )
                                     )}
                                   </div>
-                                  <Plane className="w-4 h-4 text-slate-500 fill-slate-500 rotate-45 -ml-0.5 shrink-0" />
+                                  <FlightTrackPlaneIcon className="w-[17px] h-[17px] text-slate-500 ml-1 shrink-0" />
                                 </div>
                                 <span
                                   className={`text-xs font-bold leading-none text-center ${
-                                    isOutboundStoppage ? 'text-amber-700' : 'text-emerald-600'
+                                    isReturnStoppage ? 'text-amber-700' : 'text-emerald-600'
                                   }`}
                                 >
-                                  {outboundStopLabel}
+                                  {returnStopLabel}
                                 </span>
-                                {flight.selfTransfer && (
-                                  <span className="text-[10px] font-semibold text-slate-600 mt-1 leading-none">
-                                    Self-transfer
-                                  </span>
-                                )}
                               </div>
 
                               {/* Arrival */}
                               <div className="w-[72px] sm:w-[80px] shrink-0 text-right">
                                 <div className="font-price font-medium text-slate-900 text-xl sm:text-[22px] leading-none flex items-center justify-end">
-                                  <span>{flight.arrTime}</span>
-                                  {flight.daysLater && (
+                                  <span>{returnFlight.arrTime}</span>
+                                  {returnFlight.daysLater && (
                                     <sup className="text-[10px] text-red-600 font-bold ml-0.5">
-                                      +{flight.daysLater}
+                                      +{returnFlight.daysLater}
                                     </sup>
                                   )}
                                 </div>
-                                <div className="text-xs font-bold text-slate-500 mt-1.5">{appliedToCity.code}</div>
+                                <div className="text-xs font-bold text-slate-500 mt-1.5">{appliedFromCity.code}</div>
                               </div>
                             </div>
+                          )}
+                        </div>
+                      </div>
 
-                            {/* Return Leg (if Round-Trip) — identical alignment, no divider line */}
-                            {isAppliedRoundTrip && returnFlight && (
-                              <div className="flex items-center gap-4 sm:gap-5">
-                                {/* Airline Badge */}
-                                <div className="w-11 shrink-0 flex items-center justify-center">
-                                  <div
-                                    className={`w-11 h-11 rounded-xl ${returnFlight.badgeBg} text-white font-extrabold flex items-center justify-center text-sm shrink-0 shadow-2xs`}
-                                  >
-                                    {returnFlight.badgeCode}
-                                  </div>
-                                </div>
+                      {/* Partition Line (inset cleanly from top & bottom card corners) */}
+                      <div className="hidden md:block w-px bg-slate-300/85 my-3.5 shrink-0" aria-hidden="true" />
+                      <div className="md:hidden h-px bg-slate-300/85 mx-5" aria-hidden="true" />
 
-                                {/* Departure */}
-                                <div className="w-[72px] sm:w-[80px] shrink-0 text-left">
-                                  <div className="font-price font-medium text-slate-900 text-xl sm:text-[22px] leading-none">
-                                    {returnFlight.depTime}
-                                  </div>
-                                  <div className="text-xs font-bold text-slate-500 mt-1.5">{appliedToCity.code}</div>
-                                </div>
-
-                                {/* Flight Center Line Track */}
-                                <div className="flex-1 flex flex-col items-center min-w-[100px] max-w-[340px]">
-                                  <span className="text-xs font-medium text-slate-500 leading-none">{returnFlight.duration}</span>
-                                  <div className="relative w-full flex items-center my-2">
-                                    <div className="flex-1 h-[1.5px] bg-slate-300 relative flex items-center justify-center">
-                                      {isReturnStoppage && (
-                                        returnFlight.stopsCount >= 2 ? (
-                                          <div className="flex items-center justify-evenly w-full px-4">
-                                            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 border-2 border-white shadow-2xs" />
-                                            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 border-2 border-white shadow-2xs" />
-                                          </div>
-                                        ) : (
-                                          <span className="w-2.5 h-2.5 rounded-full bg-amber-500 border-2 border-white shadow-2xs" />
-                                        )
-                                      )}
-                                    </div>
-                                    <Plane className="w-4 h-4 text-slate-500 fill-slate-500 rotate-45 -ml-0.5 shrink-0" />
-                                  </div>
-                                  <span
-                                    className={`text-xs font-bold leading-none text-center ${
-                                      isReturnStoppage ? 'text-amber-700' : 'text-emerald-600'
-                                    }`}
-                                  >
-                                    {returnStopLabel}
-                                  </span>
-                                </div>
-
-                                {/* Arrival */}
-                                <div className="w-[72px] sm:w-[80px] shrink-0 text-right">
-                                  <div className="font-price font-medium text-slate-900 text-xl sm:text-[22px] leading-none flex items-center justify-end">
-                                    <span>{returnFlight.arrTime}</span>
-                                    {returnFlight.daysLater && (
-                                      <sup className="text-[10px] text-red-600 font-bold ml-0.5">
-                                        +{returnFlight.daysLater}
-                                      </sup>
-                                    )}
-                                  </div>
-                                  <div className="text-xs font-bold text-slate-500 mt-1.5">{appliedFromCity.code}</div>
-                                </div>
-                              </div>
-                            )}
+                      {/* Right Column: Price & "Select ->" Action */}
+                      <div className="md:w-[265px] xl:w-[295px] shrink-0 px-5 py-4 md:px-5 xl:px-6 md:py-5 flex items-center justify-between md:justify-end gap-4">
+                        <div className="text-left md:text-right">
+                          <div className="flex items-baseline gap-1 md:justify-end">
+                            <span className="text-xs text-slate-400">From</span>
+                            <span className="font-price text-2xl sm:text-[26px] font-medium text-slate-950 leading-none">
+                              {formatPrice(cardPrice * appliedTravellers, currency)}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400 mt-1">
+                            {appliedCabinClass && appliedCabinClass !== 'Economy' ? `${appliedCabinClass} · ` : ''}
+                            {flight.providersCount} deals
                           </div>
                         </div>
 
-                        {/* Right Side: Price & "Select ->" Action */}
-                        <div className="md:w-[245px] xl:w-[270px] shrink-0 flex items-center justify-between md:justify-end gap-4 border-t md:border-t-0 md:border-l border-slate-100 pt-4 md:pt-0 md:pl-5 xl:pl-6">
-                          <div className="text-left md:text-right">
-                            <div className="flex items-baseline gap-1 md:justify-end">
-                              <span className="text-xs text-slate-400">From</span>
-                              <span className="font-price text-2xl sm:text-[26px] font-medium text-slate-950 leading-none">
-                                {formatPrice(cardPrice * appliedTravellers, currency)}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-slate-400 mt-1">
-                              {appliedCabinClass && appliedCabinClass !== 'Economy' ? `${appliedCabinClass} · ` : ''}
-                              {flight.providersCount} deals
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => handleSelectFlight(flight, returnFlight)}
-                            className="px-6 py-3 rounded-xl bg-gradient-to-b from-[#05203c] via-[#072a4f] to-[#0a3666] hover:from-[#072a4f] hover:via-[#093461] hover:to-[#0d437c] active:scale-95 text-white font-bold text-sm shadow-sm shadow-[#05203c]/25 flex items-center gap-1.5 cursor-pointer transition-all hover:shadow-md shrink-0 whitespace-nowrap"
-                          >
-                            <span>Select</span>
-                            <ArrowRight className="w-4 h-4" />
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectFlight(flight, returnFlight)}
+                          className="px-6 py-3 rounded-xl bg-gradient-to-b from-[#05203c] via-[#072a4f] to-[#0a3666] hover:from-[#072a4f] hover:via-[#093461] hover:to-[#0d437c] active:scale-95 text-white font-bold text-sm shadow-sm shadow-[#05203c]/25 flex items-center gap-1.5 cursor-pointer transition-all hover:shadow-md shrink-0 whitespace-nowrap"
+                        >
+                          <span>Select</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
                   );
@@ -2033,17 +2373,26 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
               </div>
             )}
 
-            {/* Show More Flights Button */}
-            {visibleCount < filteredFlights.length && (
-              <div className="text-center pt-3">
-                <button
-                  type="button"
-                  onClick={() => setVisibleCount((prev) => prev + 6)}
-                  className="px-8 py-3 rounded-2xl bg-white hover:bg-slate-50 border border-slate-300 font-bold text-xs sm:text-sm text-slate-800 shadow-xs transition-all cursor-pointer inline-flex items-center gap-2"
-                >
-                  <span>Show more flights ({filteredFlights.length - visibleCount} left)</span>
-                  <ChevronDown className="w-4 h-4 text-slate-500" />
-                </button>
+            {/* Auto-Load More Flights on Scroll */}
+            {!isLiveLoading && !isReturnLoading && visibleCount < filteredFlights.length && (
+              <div
+                ref={scrollSentinelRef}
+                data-testid="flights-scroll-sentinel"
+                className="pt-2"
+                aria-live="polite"
+              >
+                <div className="flex items-center justify-center gap-2.5 py-3 text-xs font-medium text-slate-500">
+                  <span
+                    className={`w-2 h-2 rounded-full bg-blue-600 ${
+                      isLoadingMoreFlights ? 'animate-ping' : 'opacity-60'
+                    }`}
+                  />
+                  <span>
+                    {isLoadingMoreFlights
+                      ? 'Loading more flights...'
+                      : 'Scroll for more flights'}
+                  </span>
+                </div>
               </div>
             )}
 
@@ -2051,6 +2400,46 @@ export const SkyscannerFlightSearchResults: React.FC<SkyscannerFlightSearchResul
             <div className="text-center text-[11px] text-slate-400 pt-2">
               Prices include estimated taxes and fees. Baggage may cost extra.
             </div>
+
+            {/* Destination Hotels Boxes (2 Large Full-Image Boxes with Name + Price Only) */}
+            <section
+              data-testid="destination-hotels-section"
+              aria-label={`Hotels in ${appliedToCity.city}`}
+              className="pt-4"
+            >
+              <h3 className="text-sm font-bold text-slate-900 mb-3">
+                Hotels in {appliedToCity.city}
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {destinationHotels.slice(0, 2).map((hotel) => (
+                  <button
+                    key={hotel.id}
+                    type="button"
+                    data-testid={`destination-hotel-box-${hotel.id}`}
+                    onClick={() => {
+                      onChangeCategory?.('hotels');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="relative rounded-2xl overflow-hidden border border-slate-200/90 shadow-xs hover:shadow-md transition-all text-left group cursor-pointer h-[205px] sm:h-[225px] w-full block"
+                  >
+                    <img
+                      src={DESTINATION_HOTEL_IMAGES[hotel.imageKey]}
+                      alt={hotel.name}
+                      className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/20 to-transparent" />
+                    <div className="absolute bottom-4 left-4 right-4 flex items-end justify-between gap-3">
+                      <div className="text-sm sm:text-base font-semibold text-white leading-snug truncate">
+                        {hotel.name}
+                      </div>
+                      <div className="font-price font-semibold text-base sm:text-lg text-white tabular-nums shrink-0">
+                        {formatPrice(hotel.priceInr, currency)}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
           </div>
 
           {/* ===============================================================

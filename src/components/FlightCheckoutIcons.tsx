@@ -2,6 +2,7 @@ import React from 'react';
 
 interface IconProps {
   className?: string;
+  strokeWidth?: number;
 }
 
 /**
@@ -33,12 +34,15 @@ export const PriorityDeskIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' })
 /**
  * Monochrome line-art icon for Cabin bag (compact overhead carry-on trolley), no color fills.
  */
-export const CabinBagIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+export const CabinBagIcon: React.FC<IconProps> = ({
+  className = 'w-4 h-4',
+  strokeWidth = 1.85,
+}) => (
   <svg
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth={1.85}
+    strokeWidth={strokeWidth}
     strokeLinecap="round"
     strokeLinejoin="round"
     className={className}
@@ -60,12 +64,15 @@ export const CabinBagIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => 
 /**
  * Monochrome line-art icon for Check-in bag (large checked suitcase with strap & wheels), no color fills.
  */
-export const CheckInBagIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+export const CheckInBagIcon: React.FC<IconProps> = ({
+  className = 'w-4 h-4',
+  strokeWidth = 1.85,
+}) => (
   <svg
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth={1.85}
+    strokeWidth={strokeWidth}
     strokeLinecap="round"
     strokeLinejoin="round"
     className={className}
