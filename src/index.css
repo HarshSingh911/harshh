@@ -399,6 +399,27 @@ button::-webkit-scrollbar {
   animation: flightPlaneGlide 1.8s linear infinite;
 }
 
+/* ============================================================================
+   CAB SEARCH LOADING CAR DRIVE (Glides across full width of tolls & taxes line)
+============================================================================ */
+@keyframes cabRoadGlide {
+  0% {
+    left: -84px;
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  92% {
+    opacity: 1;
+  }
+  100% {
+    left: calc(100% + 20px);
+    opacity: 0;
+  }
+}
 
-
-
+.cab-loading-glider {
+  will-change: left, opacity;
+  animation: cabRoadGlide 1.45s linear infinite;
+}

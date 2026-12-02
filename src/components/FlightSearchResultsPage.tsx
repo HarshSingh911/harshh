@@ -84,6 +84,18 @@ import { HotelFiltersDrawer } from './HotelFiltersDrawer';
 import { HotelProviderWordmark } from './HotelProviderWordmark';
 import { HotelSortBar } from './HotelSortBar';
 import { HotelResultsSkeleton } from './HotelResultsSkeleton';
+import { CabSidebarMapCard } from './CabSidebarMapCard';
+import { CabSortBar } from './CabSortBar';
+import { CabFiltersDrawer } from './CabFiltersDrawer';
+import { CAB_SIZE_IMAGE_MAP } from '../utils/cabCarAssets';
+import {
+  CabCatalogItem,
+  CabCategory,
+  CabSortOption,
+  countActiveCabFilters,
+  DEFAULT_CAB_MAX_PRICE,
+  filterAndSortCabs,
+} from '../utils/cabResultsUtils';
 import {
   ALL_HOTEL_STARS,
   buildHotelCardPhotos,
@@ -919,12 +931,12 @@ const BUS_RESULTS: BusResult[] = [
   },
 ];
 
-// --- E. CABS RESULTS (MakeMyTrip Outstation & Intercity) ---
-export interface CabResult {
+// --- E. CABS RESULTS ---
+export interface CabResult extends CabCatalogItem {
   id: string;
   cabType: string;
   modelExamples: string;
-  cabCategory: 'Sedan' | 'SUV' | 'Prime Crysta' | 'Tempo';
+  cabCategory: CabCategory;
   seats: number;
   bags: number;
   acType: string;
@@ -934,15 +946,16 @@ export interface CabResult {
   tollTaxesIncluded: boolean;
   driverRating: number;
   driverTrips: number;
-  perks: string[];
-  tag: string;
+  cityCenterMinutes: number;
+  pickupHubLabel: string;
+  recommendedRank: number;
 }
 
 const CAB_RESULTS: CabResult[] = [
   {
     id: 'cab-sedan-prime',
-    cabType: 'Prime Sedan (Dzire / Etios / Aura)',
-    modelExamples: 'Maruti Suzuki Dzire, Toyota Etios, Hyundai Aura',
+    cabType: 'Prime Sedan',
+    modelExamples: 'Maruti Dzire, Toyota Etios, Hyundai Aura',
     cabCategory: 'Sedan',
     seats: 4,
     bags: 3,
@@ -953,21 +966,35 @@ const CAB_RESULTS: CabResult[] = [
     tollTaxesIncluded: true,
     driverRating: 4.89,
     driverTrips: 1420,
-    perks: [
-      'Verified Google Maps Doorstep Pickup & Drop',
-      'Toll charges, state permits & driver allowance included',
-      'Free 45 mins airport/doorstep waiting period',
-      'Top-rated chauffeur with clean sanitized car & GPS tracking'
-    ],
-    tag: 'Most Popular · Best Value',
+    cityCenterMinutes: 6,
+    pickupHubLabel: 'City Centre Junction',
+    recommendedRank: 1,
+  },
+  {
+    id: 'cab-hatchback-swift',
+    cabType: 'Compact Hatchback',
+    modelExamples: 'Maruti Swift, Hyundai Grand i10 Nios',
+    cabCategory: 'Hatchback',
+    seats: 4,
+    bags: 2,
+    acType: 'Air Conditioned',
+    priceInr: 2150,
+    perKmRate: 10,
+    includedKm: 200,
+    tollTaxesIncluded: true,
+    driverRating: 4.78,
+    driverTrips: 940,
+    cityCenterMinutes: 12,
+    pickupHubLabel: 'Central Market Stand',
+    recommendedRank: 2,
   },
   {
     id: 'cab-suv-ertiga',
-    cabType: 'Family SUV (Maruti Ertiga / Triber)',
-    modelExamples: 'Maruti Suzuki Ertiga, Renault Triber',
+    cabType: 'Family SUV',
+    modelExamples: 'Maruti Ertiga, Toyota Rumion',
     cabCategory: 'SUV',
     seats: 6,
-    bags: 4,
+    bags: 5,
     acType: 'Dual Air Conditioned',
     priceInr: 3950,
     perKmRate: 15,
@@ -975,19 +1002,15 @@ const CAB_RESULTS: CabResult[] = [
     tollTaxesIncluded: true,
     driverRating: 4.92,
     driverTrips: 980,
-    perks: [
-      'Extra boot space for family luggage & roof carrier support',
-      'Verified Google Maps Route with real-time live tracking',
-      'Zero surge guarantee on holidays & weekends',
-      'Complimentary bottled water & phone charging port'
-    ],
-    tag: 'Spacious · Family Favorite',
+    cityCenterMinutes: 9,
+    pickupHubLabel: 'Metro Plaza Hub',
+    recommendedRank: 3,
   },
   {
-    id: 'cab-crysta-luxury',
-    cabType: 'Prime Executive (Toyota Innova Crysta)',
+    id: 'cab-suv-crysta',
+    cabType: 'Prime 7-Seater SUV',
     modelExamples: 'Toyota Innova Crysta ZX / GX',
-    cabCategory: 'Prime Crysta',
+    cabCategory: 'SUV',
     seats: 7,
     bags: 5,
     acType: 'Climate Control AC',
@@ -995,59 +1018,47 @@ const CAB_RESULTS: CabResult[] = [
     perKmRate: 19,
     includedKm: 250,
     tollTaxesIncluded: true,
-    driverRating: 4.97,
+    driverRating: 4.95,
     driverTrips: 2150,
-    perks: [
-      'Executive captain seats with premium leather interior',
-      'Guaranteed on-time arrival or 20% cashback',
-      'Express highway FASTag tolls & state road tax included',
-      'Senior chauffeur in formal attire with 10+ yrs highway experience'
-    ],
-    tag: 'Luxury Comfort · Top Rated',
-  },
-  {
-    id: 'cab-tempo-traveller',
-    cabType: 'Luxury Group Tempo (Force 12-Seater AC)',
-    modelExamples: 'Force Traveller Luxury 12-Seater Executive',
-    cabCategory: 'Tempo',
-    seats: 12,
-    bags: 10,
-    acType: 'High-Power Rooftop AC',
-    priceInr: 9600,
-    perKmRate: 26,
-    includedKm: 300,
-    tollTaxesIncluded: true,
-    driverRating: 4.88,
-    driverTrips: 640,
-    perks: [
-      'Push-back reclining seats with ample aisle space',
-      'Large luggage carrier and individual USB mobile chargers',
-      'Commercial permit valid across all state borders',
-      'Dedicated backup vehicle support 24/7'
-    ],
-    tag: 'Large Groups & Events',
+    cityCenterMinutes: 7,
+    pickupHubLabel: 'Civic Hub Square',
+    recommendedRank: 4,
   },
   {
     id: 'cab-sedan-comfort',
-    cabType: 'Economy Sedan (Honda Amaze / Tigor)',
+    cabType: 'Economy Sedan',
     modelExamples: 'Honda Amaze, Tata Tigor',
     cabCategory: 'Sedan',
     seats: 4,
-    bags: 2,
+    bags: 3,
     acType: 'Air Conditioned',
-    priceInr: 2450,
+    priceInr: 2490,
     perKmRate: 11,
     includedKm: 200,
     tollTaxesIncluded: true,
     driverRating: 4.82,
     driverTrips: 830,
-    perks: [
-      'Budget-friendly outstation & airport transfer option',
-      'Verified Google Maps pickup and drop coordinates',
-      'Driver allowance & state entry tax covered',
-      'Flexible 2-hour rescheduling without fees'
-    ],
-    tag: 'Budget Friendly',
+    cityCenterMinutes: 15,
+    pickupHubLabel: 'Station Approach Hub',
+    recommendedRank: 5,
+  },
+  {
+    id: 'cab-luxury-exec',
+    cabType: 'Luxury Flagship Sedan',
+    modelExamples: 'Mercedes E-Class, BMW 5 Series, Audi A6',
+    cabCategory: 'Luxury',
+    seats: 4,
+    bags: 3,
+    acType: 'Climate Control AC',
+    priceInr: 8900,
+    perKmRate: 32,
+    includedKm: 250,
+    tollTaxesIncluded: true,
+    driverRating: 4.98,
+    driverTrips: 640,
+    cityCenterMinutes: 4,
+    pickupHubLabel: 'Downtown Business Bay',
+    recommendedRank: 6,
   },
 ];
 
@@ -1331,7 +1342,6 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
   const [currentHotelRooms, setCurrentHotelRooms] = useState<number>(1);
   const [currentHotelGuests, setCurrentHotelGuests] = useState<number>(Math.max(1, travellers || 2));
   const [modBusType, setModBusType] = useState<string>('All Buses');
-  const [modCabType, setModCabType] = useState<string>('SUV / Sedan');
   const [modCabTime, setModCabTime] = useState<string>('10:00 AM');
   const [currentCabTime, setCurrentCabTime] = useState<string>('10:00 AM');
   const [modHolidayTheme, setModHolidayTheme] = useState<string>('All Packages');
@@ -1455,21 +1465,8 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
       }
     }
 
-    if (modCategory === 'cabs') {
-      if (modCabType === 'Sedan') {
-        setCabSelectedCategories(['Sedan']);
-      } else if (modCabType === 'SUV') {
-        setCabSelectedCategories(['SUV']);
-      } else if (modCabType === 'Prime Crysta') {
-        setCabSelectedCategories(['Prime Crysta']);
-      } else if (modCabType === 'Tempo') {
-        setCabSelectedCategories(['Tempo']);
-      } else {
-        setCabSelectedCategories(['Sedan', 'SUV', 'Prime Crysta', 'Tempo']);
-      }
-    }
-
     if (activeCat === 'cabs') {
+      setCabSortBy('recommended');
       if (modFromCity.code !== currentFromCity.code) {
         const nextPickup = `${modFromCity.city} (${modFromCity.airportName || 'City Center'})`;
         setLocalCabPickup(nextPickup);
@@ -1520,9 +1517,11 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
   // Common Sort state
   const [sortBy, setSortBy] = useState<'cheapest' | 'fastest' | 'rating' | 'departure'>('cheapest');
   const [hotelSortBy, setHotelSortBy] = useState<HotelSortOption>('recommended');
+  const [cabSortBy, setCabSortBy] = useState<CabSortOption>('recommended');
   const [codeCopied, setCodeCopied] = useState<boolean>(false);
   const [showMobileFilters, setShowMobileFilters] = useState<boolean>(false);
   const [isHotelFiltersOpen, setIsHotelFiltersOpen] = useState<boolean>(false);
+  const [isCabFiltersOpen, setIsCabFiltersOpen] = useState<boolean>(false);
   const leftSidebarRef = React.useRef<HTMLElement>(null);
   const filtersHeaderRef = React.useRef<HTMLDivElement>(null);
   const [highlightFiltersJump, setHighlightFiltersJump] = useState<boolean>(false);
@@ -1530,6 +1529,10 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
   const handleJumpToFilters = () => {
     if (currentCategory === 'hotels') {
       setIsHotelFiltersOpen((prev) => !prev);
+      return;
+    }
+    if (currentCategory === 'cabs') {
+      setIsCabFiltersOpen((prev) => !prev);
       return;
     }
 
@@ -1775,9 +1778,20 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
   }, [busCarouselStartDate]);
 
   // 5. Cabs
-  const [cabMaxPrice, setCabMaxPrice] = useState<number>(13000);
-  const [cabSelectedCategories, setCabSelectedCategories] = useState<string[]>(['Sedan', 'SUV', 'Prime Crysta', 'Tempo']);
-  const [cabMinRating, setCabMinRating] = useState<number>(4.8);
+  const [cabMaxPrice, setCabMaxPrice] = useState<number>(DEFAULT_CAB_MAX_PRICE);
+  const [cabSelectedCategories, setCabSelectedCategories] = useState<CabCategory[]>([]);
+  const [cabMinRating, setCabMinRating] = useState<number>(0);
+
+  const activeCabFilterCount = useMemo(
+    () =>
+      countActiveCabFilters({
+        maxPrice: cabMaxPrice,
+        defaultMaxPrice: DEFAULT_CAB_MAX_PRICE,
+        selectedCategories: cabSelectedCategories,
+        minRating: cabMinRating,
+      }),
+    [cabMaxPrice, cabSelectedCategories, cabMinRating]
+  );
 
   // 6. Holidays (MakeMyTrip Style)
   const [holidaySearchQuery, setHolidaySearchQuery] = useState<string>('');
@@ -1868,9 +1882,10 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
     setBusSelectedAmenities([]);
     setBusMinRating(0);
 
-    setCabMaxPrice(13000);
-    setCabSelectedCategories(['Sedan', 'SUV', 'Prime Crysta', 'Tempo']);
-    setCabMinRating(4.8);
+    setCabSortBy('recommended');
+    setCabMaxPrice(DEFAULT_CAB_MAX_PRICE);
+    setCabSelectedCategories([]);
+    setCabMinRating(0);
 
     setHolidaySearchQuery('');
     setHolidayMaxNights(7);
@@ -2289,20 +2304,19 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
   ]);
 
   // 5. Filtered Cabs
-  const processedCabs = useMemo(() => {
-    let list = CAB_RESULTS.filter((c) => {
-      if (c.priceInr > cabMaxPrice) return false;
-      if (!cabSelectedCategories.includes(c.cabCategory)) return false;
-      if (c.driverRating < cabMinRating) return false;
-      return true;
-    });
-
-    return list.sort((a, b) => {
-      if (sortBy === 'cheapest') return a.priceInr - b.priceInr;
-      if (sortBy === 'rating') return b.driverRating - a.driverRating;
-      return a.priceInr - b.priceInr;
-    });
-  }, [cabMaxPrice, cabSelectedCategories, cabMinRating, sortBy]);
+  const processedCabs = useMemo(
+    () =>
+      filterAndSortCabs(
+        CAB_RESULTS,
+        {
+          maxPrice: cabMaxPrice,
+          selectedCategories: cabSelectedCategories,
+          minRating: cabMinRating,
+        },
+        cabSortBy
+      ),
+    [cabMaxPrice, cabSelectedCategories, cabMinRating, cabSortBy]
+  );
 
   // 6. Filtered Holidays (MakeMyTrip Style)
   const processedHolidays = useMemo(() => {
@@ -2503,7 +2517,7 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
   return (
     <div
       className={`${isOceanHeaderCategory ? 'bg-[#f1f5f9]' : 'bg-slate-100'} min-h-screen ${
-        currentCategory === 'hotels' ? 'pb-0' : 'pb-16'
+        isOceanHeaderCategory ? 'pb-0' : 'pb-16'
       }`}
     >
       {/* ===================================================================
@@ -2513,7 +2527,8 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
       {isOceanHeaderCategory ? (
         <section className="bg-gradient-to-b from-[#05203c] via-[#072a4f] to-[#0a3666] pt-[74px] pb-6 relative shadow-md">
           <div className="w-full px-3 sm:px-5 lg:px-6">
-            {/* Top Compact Controls Row Directly on Ocean Navy */}
+            {/* Top Compact Controls Row Directly on Ocean Navy (Hotels controls only; Cabs header has no trip-mode or car-type pills) */}
+            {currentCategory === 'hotels' && (
             <div className="flex flex-wrap items-center justify-between gap-3 mb-3 text-xs">
               <div className="flex flex-wrap items-center gap-2.5">
                 {currentCategory === 'hotels' ? (
@@ -2632,116 +2647,19 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
                       <Search className="w-3.5 h-3.5 stroke-[2.25]" />
                     </button>
                   </>
-                ) : (
-                  <>
-                    {/* Cab Vehicle Category Segmented Control */}
-                    <div className="inline-flex rounded-xl p-1 bg-white/10 border border-white/15 backdrop-blur-xs overflow-x-auto max-w-full">
-                      {[
-                        { val: 'SUV / Sedan', label: 'All Cabs' },
-                        { val: 'Sedan', label: 'Sedan' },
-                        { val: 'SUV', label: 'SUV' },
-                        { val: 'Prime Crysta', label: 'Prime SUV' },
-                        { val: 'Tempo', label: 'Tempo' },
-                      ].map((opt) => (
-                        <button
-                          key={opt.val}
-                          type="button"
-                          onClick={() => setModCabType(opt.val)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                            modCabType === opt.val
-                              ? 'bg-white text-[#05203c] shadow-xs'
-                              : 'text-white/85 hover:text-white'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    {/* Cab Pickup Time Dropdown Trigger */}
-                    <div className="relative dropdown-field-container">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setOpenCabDropdown(openCabDropdown === 'time' ? null : 'time');
-                          setOpenCityPicker(null);
-                          setOpenCalendarDropdown(null);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/15 bg-white/10 hover:bg-white/18 text-white font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <Clock className="w-3.5 h-3.5 text-sky-300" />
-                        <span>{modCabTime}</span>
-                        <ChevronDown className="w-3.5 h-3.5 text-white/75" />
-                      </button>
-
-                      {openCabDropdown === 'time' && (
-                        <>
-                          <div
-                            className="fixed inset-0 z-40"
-                            onClick={() => setOpenCabDropdown(null)}
-                          />
-                          <div
-                            data-dropdown-container="true"
-                            onClick={(e) => e.stopPropagation()}
-                            className="absolute left-0 top-full mt-2 w-48 max-h-60 overflow-y-auto overscroll-contain custom-scrollbar bg-white rounded-2xl shadow-xl border border-slate-200 p-2 z-50 text-slate-800 select-none animate-in fade-in"
-                          >
-                            {[
-                              '06:00 AM',
-                              '07:30 AM',
-                              '09:00 AM',
-                              '10:00 AM',
-                              '10:30 AM',
-                              '01:00 PM',
-                              '03:30 PM',
-                              '05:30 PM',
-                              '07:00 PM',
-                              '09:00 PM',
-                              '11:00 PM',
-                            ].map((timeSlot) => (
-                              <button
-                                key={timeSlot}
-                                type="button"
-                                onClick={() => {
-                                  setModCabTime(timeSlot);
-                                  setOpenCabDropdown(null);
-                                }}
-                                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer ${
-                                  modCabTime === timeSlot
-                                    ? 'bg-blue-50 text-blue-700 font-bold'
-                                    : 'hover:bg-slate-100 text-slate-700'
-                                }`}
-                              >
-                                <span className="font-semibold">{timeSlot}</span>
-                                {modCabTime === timeSlot && (
-                                  <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
-                                )}
-                              </button>
-                            ))}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </>
-                )}
+                ) : null}
               </div>
 
               <div className="flex items-center gap-3">
                 {/* Mobile Filters Trigger */}
                 <button
                   type="button"
-                  onClick={() => {
-                    if (currentCategory === 'hotels') {
-                      setIsHotelFiltersOpen((prev) => !prev);
-                    } else {
-                      setShowMobileFilters(!showMobileFilters);
-                    }
-                  }}
+                  onClick={() => setIsHotelFiltersOpen((prev) => !prev)}
                   className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-white/20 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer"
                 >
                   <Filter className="w-3.5 h-3.5" />
                   <span>Filters</span>
-                  {currentCategory === 'hotels' && activeHotelFilterCount > 0 && (
+                  {activeHotelFilterCount > 0 && (
                     <span className="ml-0.5 text-[11px] font-bold text-sky-200 tabular-nums">
                       ({activeHotelFilterCount})
                     </span>
@@ -2749,6 +2667,7 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
                 </button>
               </div>
             </div>
+            )}
 
             {/* Unified Search Strip (Greyish-Blue Box Matching Flights for Hotels; White for Cabs) */}
             <div
@@ -3042,7 +2961,7 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
                     </div>
                   </div>
 
-                  {/* Pickup Date (equal 1:1 width with Pickup & Drop) */}
+                  {/* Pickup Date */}
                   <div className="relative flex-1 min-w-0 lg:flex-1 dropdown-field-container">
                     <div className="px-2.5 py-2 rounded-xl border border-slate-200/80 bg-slate-50/75 hover:bg-blue-50/50 hover:border-blue-300 transition-colors h-[58px] flex flex-col justify-center">
                       <div className="text-[11px] font-semibold text-slate-500 leading-none px-1 mb-1">
@@ -3104,6 +3023,79 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
                         onClose={() => setOpenCalendarDropdown(null)}
                         alignRight={true}
                       />
+                    )}
+                  </div>
+
+                  {/* Pickup Time (inline in search strip — zero car types / trip modes in second header) */}
+                  <div className="relative flex-1 min-w-0 lg:flex-[0.85] dropdown-field-container">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenCabDropdown(openCabDropdown === 'time' ? null : 'time');
+                        setOpenCityPicker(null);
+                        setOpenCalendarDropdown(null);
+                      }}
+                      className="w-full text-left px-3.5 py-2 rounded-xl border border-slate-200/80 bg-slate-50/75 hover:bg-blue-50/50 hover:border-blue-300 transition-colors h-[58px] flex flex-col justify-center cursor-pointer"
+                    >
+                      <div className="text-[11px] font-semibold text-slate-500 leading-none">
+                        Pickup Time
+                      </div>
+                      <div className="flex items-center justify-between gap-1.5 mt-1">
+                        <span className="inline-flex items-center gap-1.5 font-bold text-slate-900 text-xs sm:text-sm tabular-nums whitespace-nowrap">
+                          <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                          <span>{modCabTime}</span>
+                        </span>
+                        <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      </div>
+                    </button>
+
+                    {openCabDropdown === 'time' && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-40"
+                          onClick={() => setOpenCabDropdown(null)}
+                        />
+                        <div
+                          data-dropdown-container="true"
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute right-0 top-full mt-2 w-48 max-h-60 overflow-y-auto overscroll-contain custom-scrollbar bg-white rounded-2xl shadow-xl border border-slate-200 p-2 z-50 text-slate-800 select-none animate-in fade-in"
+                        >
+                          {[
+                            '06:00 AM',
+                            '07:30 AM',
+                            '09:00 AM',
+                            '10:00 AM',
+                            '10:30 AM',
+                            '01:00 PM',
+                            '03:30 PM',
+                            '05:30 PM',
+                            '07:00 PM',
+                            '09:00 PM',
+                            '11:00 PM',
+                          ].map((timeSlot) => (
+                            <button
+                              key={timeSlot}
+                              type="button"
+                              onClick={() => {
+                                setModCabTime(timeSlot);
+                                setCurrentCabTime(timeSlot);
+                                setOpenCabDropdown(null);
+                              }}
+                              className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer ${
+                                modCabTime === timeSlot
+                                  ? 'bg-blue-50 text-blue-700 font-bold'
+                                  : 'hover:bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              <span className="font-semibold">{timeSlot}</span>
+                              {modCabTime === timeSlot && (
+                                <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      </>
                     )}
                   </div>
 
@@ -4453,7 +4445,7 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
 
               {/* 5. CABS MODIFY CONTROLS */}
               {modCategory === 'cabs' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {/* Cabs Pickup City */}
                   <div className="relative dropdown-field-container">
                     <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
@@ -4669,74 +4661,6 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
                           >
                             <span className="font-semibold">{timeSlot}</span>
                             {modCabTime === timeSlot && (
-                              <Check className="w-4 h-4 text-sky-600 stroke-[2.5]" />
-                            )}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Cabs Cab Type */}
-                  <div className="relative dropdown-field-container">
-                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
-                      Cab Type
-                    </label>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setOpenCabDropdown(openCabDropdown === 'type' ? null : 'type');
-                        setOpenCalendarDropdown(null);
-                      }}
-                      className={`w-full text-left bg-white border rounded-xl p-2.5 text-xs font-bold text-slate-900 shadow-2xs hover:border-sky-500 cursor-pointer flex items-center justify-between transition-colors ${
-                        openCabDropdown === 'type' ? 'border-sky-500 ring-2 ring-sky-100' : 'border-slate-300'
-                      }`}
-                    >
-                      <div className="truncate">
-                        <div className="text-slate-900 font-bold">
-                          {modCabType === 'Prime Crysta' ? 'Prime SUV' : modCabType}
-                        </div>
-                        <div className="text-[10px] text-slate-500">Vehicle Category</div>
-                      </div>
-                      <ChevronDown className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${openCabDropdown === 'type' ? 'rotate-180 text-sky-600' : ''}`} />
-                    </button>
-
-                    {openCabDropdown === 'type' && (
-                      <div
-                        data-dropdown-container="true"
-                        onClick={(e) => e.stopPropagation()}
-                        className="absolute right-0 top-full mt-1.5 w-60 max-h-60 overflow-y-auto overscroll-contain custom-scrollbar bg-white rounded-2xl shadow-xl border border-slate-200 p-2 z-50 select-none animate-in fade-in zoom-in-95 duration-100"
-                      >
-                        {[
-                          { val: 'SUV / Sedan', label: 'All Cabs', desc: 'Any Available Vehicle' },
-                          { val: 'Sedan', label: 'Sedan', desc: 'Comfortable 4-Seater' },
-                          { val: 'SUV', label: 'SUV', desc: 'Spacious 6-Seater' },
-                          { val: 'Prime Crysta', label: 'Prime SUV', desc: 'Premium 7-Seater' },
-                          { val: 'Tempo', label: 'Tempo Traveller', desc: '12-Seater Coach' },
-                        ].map((item) => (
-                          <button
-                            key={item.val}
-                            type="button"
-                            onClick={() => {
-                              setModCabType(item.val);
-                              setOpenCabDropdown(null);
-                            }}
-                            className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer ${
-                              modCabType === item.val
-                                ? 'bg-sky-50 text-sky-700 font-bold'
-                                : 'hover:bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            <div>
-                              <div className="font-semibold text-xs sm:text-sm text-slate-900">
-                                {item.label}
-                              </div>
-                              <div className="text-slate-500 text-[10px]">
-                                {item.desc}
-                              </div>
-                            </div>
-                            {modCabType === item.val && (
                               <Check className="w-4 h-4 text-sky-600 stroke-[2.5]" />
                             )}
                           </button>
@@ -5095,20 +5019,20 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
       =================================================================== */}
       <div
         className={
-          currentCategory === 'hotels'
+          isOceanHeaderCategory
             ? 'w-full px-0 pt-0'
-            : `w-full ${isOceanHeaderCategory ? 'px-3 sm:px-5 lg:px-6' : 'px-3 sm:px-5 md:px-6 lg:px-8 xl:px-10 2xl:px-12'} pt-5`
+            : 'w-full px-3 sm:px-5 md:px-6 lg:px-8 xl:px-10 2xl:px-12 pt-5'
         }
       >
         <div
           className={
-            currentCategory === 'hotels'
+            isOceanHeaderCategory
               ? 'flex flex-col lg:flex-row lg:gap-6 items-stretch w-full min-h-[calc(100vh-204px)]'
               : 'flex flex-col lg:flex-row gap-5 xl:gap-6 items-start w-full'
           }
         >
           {/* =================================================================
-              LEFT COLUMN: FULL-EDGE STICKY MAP (HOTELS) OR UNIFIED FILTER SIDEBAR
+              LEFT COLUMN: FULL-EDGE STICKY MAP (HOTELS & CABS) OR UNIFIED FILTER SIDEBAR
           =================================================================== */}
           {currentCategory === 'hotels' ? (
             <div
@@ -5138,6 +5062,49 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
                   onOpenHotelDetails={(hotelId) => {
                     const found = processedHotels.find((h) => h.id === hotelId);
                     if (found) handleOpenHotelBooking(found);
+                  }}
+                />
+              </div>
+            </div>
+          ) : currentCategory === 'cabs' ? (
+            <div
+              data-testid="cab-left-sticky-column"
+              className="w-full lg:w-[340px] xl:w-[380px] shrink-0 lg:self-stretch relative z-10"
+            >
+              <div className="w-full h-[320px] sm:h-[360px] lg:sticky lg:top-0 lg:h-screen">
+                <CabSidebarMapCard
+                  pickupCity={currentFromCity.city}
+                  dropCity={currentToCity.city}
+                  country={currentFromCity.country}
+                  currency={currency}
+                  cabs={processedCabs}
+                  onSelectCabCard={(cabId) => {
+                    const cardEl = document.querySelector(`[data-testid="cab-list-card-${cabId}"]`);
+                    if (cardEl) {
+                      cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }
+                  }}
+                  onBookCab={(cabId) => {
+                    const cab = processedCabs.find((c) => c.id === cabId);
+                    if (!cab) return;
+                    onSelectFlightOrStayForCheckout({
+                      title: cab.cabType,
+                      code: cab.id,
+                      depTime: 'Pickup: As Scheduled',
+                      arrTime: 'Doorstep Drop',
+                      duration: `${cab.includedKm} km Included`,
+                      priceInr: cab.priceInr,
+                      category: 'cabs',
+                      cabType: cab.cabType,
+                      cabPickupPoint: activeCabPickup,
+                      cabDropPoint: activeCabDrop,
+                      cabPickupMapsUrl: activeCabPickupMapsUrl,
+                      cabDropMapsUrl: activeCabDropMapsUrl,
+                      fromCity: activeCabPickup,
+                      toCity: activeCabDrop,
+                      travelDate: currentDepDate,
+                      pickupTime: currentCabTime,
+                    });
                   }}
                 />
               </div>
@@ -6120,50 +6087,7 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
               </div>
             )}
 
-            {/* --- CABS FILTERS --- */}
-            {currentCategory === 'cabs' && (
-              <div className="space-y-4 text-xs">
-                <div>
-                  <div className="flex items-center justify-between font-semibold text-slate-800 mb-1.5">
-                    <span>Max Cab Fare</span>
-                    <span className="font-bold text-sky-600">{formatPrice(cabMaxPrice, currency)}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={3000}
-                    max={13000}
-                    step={500}
-                    value={cabMaxPrice}
-                    onChange={(e) => setCabMaxPrice(Number(e.target.value))}
-                    className="w-full accent-sky-600 cursor-pointer"
-                  />
-                </div>
-
-                <div className="pt-2 border-t border-slate-100">
-                  <span className="font-bold text-slate-800 block mb-2">Vehicle Type</span>
-                  <div className="space-y-2">
-                    {['Sedan', 'SUV', 'Prime Crysta', 'Tempo'].map((v) => {
-                      const checked = cabSelectedCategories.includes(v);
-                      return (
-                        <label key={v} className="flex items-center gap-2 cursor-pointer select-none text-slate-700">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
-                              setCabSelectedCategories((prev) =>
-                                checked ? prev.filter((c) => c !== v) : [...prev, v]
-                              )
-                            }
-                            className="w-4 h-4 rounded border-slate-300 text-sky-600 cursor-pointer"
-                          />
-                          <span>{v === 'Prime Crysta' ? 'Prime SUV' : v}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
+            {/* --- CABS FILTERS MOVED TO CabFiltersDrawer (opened via Filters button) --- */}
 
             {/* --- HOLIDAYS FILTERS (MakeMyTrip Style Left Sidebar) --- */}
             {currentCategory === 'holidays' && (
@@ -6498,7 +6422,7 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
           =================================================================== */}
           <main
             className={
-              currentCategory === 'hotels'
+              isOceanHeaderCategory
                 ? 'flex-1 min-w-0 w-full space-y-4 px-3 sm:px-5 lg:pl-0 lg:pr-6 pt-5 pb-16'
                 : 'flex-1 min-w-0 w-full space-y-4'
             }
@@ -6666,8 +6590,20 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
               />
             )}
 
+            {/* Cab Partitioned Sort Bar + Meta Row Matching Hotels */}
+            {currentCategory === 'cabs' && (
+              <CabSortBar
+                sortBy={cabSortBy}
+                onChangeSort={setCabSortBy}
+                cabCount={processedCabs.length}
+                isFiltersOpen={isCabFiltersOpen}
+                activeFilterCount={activeCabFilterCount}
+                onOpenFilters={handleJumpToFilters}
+              />
+            )}
+
             {/* MakeMyTrip Style Horizontal Quick Sort Bar (Flights, Trains, Buses) */}
-            {currentCategory !== 'holidays' && currentCategory !== 'hotels' && !isFlightRoundTrip && (
+            {currentCategory !== 'holidays' && currentCategory !== 'hotels' && currentCategory !== 'cabs' && !isFlightRoundTrip && (
               <div className="bg-white rounded-2xl border border-slate-200/90 p-3 sm:p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
                 {currentCategory === 'buses' ? (
                   <div className="flex items-center gap-2">
@@ -8248,202 +8184,128 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
             )}
 
             {/* ===============================================================
-                5. CABS RESULTS LIST
+                5. CABS RESULTS LIST (Clean horizontal cards with car photos & emoji specs)
             =============================================================== */}
             {currentCategory === 'cabs' && (
-              <div className="space-y-4">
-                {/* Google Maps Grounded Route & Pickup/Drop Banner */}
-                <div className="bg-gradient-to-r from-sky-900 via-blue-900 to-slate-900 rounded-2xl p-4 sm:p-5 text-white shadow-lg space-y-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                        <Car className="w-5 h-5 text-sky-300" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h3 className="font-bold text-sm sm:text-base">All-Inclusive Chauffeur Cabs</h3>
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold border border-emerald-400/30">
-                            <MapPin className="w-2.5 h-2.5" /> Maps Grounded
-                          </span>
-                        </div>
-                        <p className="text-xs text-sky-200">
-                          Tolls, state taxes &amp; driver allowance included · Zero hidden surge
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setActiveCabModal('pickup')}
-                        className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition-colors cursor-pointer border border-white/10"
-                      >
-                        Change Pickup
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveCabModal('drop')}
-                        className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition-colors cursor-pointer border border-white/10"
-                      >
-                        Change Drop
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Route Visualizer Card */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/10">
-                    <div
-                      onClick={() => setActiveCabModal('pickup')}
-                      className="p-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 transition-colors cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
-                          Pickup Location (From)
-                        </span>
-                        {activeCabPickupMapsUrl && (
-                          <a
-                            href={activeCabPickupMapsUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="text-[10px] text-sky-300 hover:text-white underline font-medium"
-                          >
-                            View on Maps ↗
-                          </a>
-                        )}
-                      </div>
-                      <div className="font-bold text-xs sm:text-sm text-white truncate mt-1" title={activeCabPickup}>
-                        {activeCabPickup}
-                      </div>
-                      <div className="text-[10px] text-sky-200/80 mt-0.5">Click to search verified landmarks</div>
-                    </div>
-
-                    <div
-                      onClick={() => setActiveCabModal('drop')}
-                      className="p-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 transition-colors cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300">
-                          Drop Location (To)
-                        </span>
-                        {activeCabDropMapsUrl && (
-                          <a
-                            href={activeCabDropMapsUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="text-[10px] text-indigo-300 hover:text-white underline font-medium"
-                          >
-                            View on Maps ↗
-                          </a>
-                        )}
-                      </div>
-                      <div className="font-bold text-xs sm:text-sm text-white truncate mt-1" title={activeCabDrop}>
-                        {activeCabDrop}
-                      </div>
-                      <div className="text-[10px] text-indigo-200/80 mt-0.5">Click to search destination drop</div>
-                    </div>
-                  </div>
-                </div>
-
+              <div className="space-y-4" data-testid="cabs-results-list">
                 {processedCabs.length === 0 ? (
                   <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-3">
                     <Car className="w-10 h-10 text-slate-400 mx-auto" />
                     <h4 className="font-bold text-base text-slate-800">No cabs match your filters</h4>
-                    <p className="text-xs text-slate-500">Adjust the vehicle categories or pricing slider.</p>
+                    <p className="text-xs text-slate-500">Adjust the car size or fare limit in Filters.</p>
                     <button
                       type="button"
                       onClick={handleResetFilters}
-                      className="px-4 py-2 bg-sky-600 text-white rounded-xl text-xs font-bold cursor-pointer"
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
                     >
                       Reset Filters
                     </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {processedCabs.map((cab) => (
-                      <div
-                        key={cab.id}
-                        className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between"
-                      >
-                        <div>
-                          <div className="flex items-start justify-between">
+                  <div className="space-y-3.5">
+                    {processedCabs.map((cab) => {
+                      const carImage = CAB_SIZE_IMAGE_MAP[cab.cabCategory];
+                      return (
+                        <article
+                          key={cab.id}
+                          data-testid={`cab-list-card-${cab.id}`}
+                          className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden shadow-xs hover:shadow-md transition-shadow flex flex-col sm:flex-row items-stretch"
+                        >
+                          {/* Car Photo */}
+                          <div className="sm:w-56 md:w-64 shrink-0 bg-slate-100 relative overflow-hidden">
+                            <img
+                              src={carImage}
+                              alt={`${cab.cabType} — ${cab.modelExamples}`}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-44 sm:h-full object-cover object-center"
+                            />
+                          </div>
+
+                          {/* Cab Details & Emoji Points (Persons + Baggage only) */}
+                          <div className="flex-1 min-w-0 p-4 sm:p-5 flex flex-col justify-between gap-3">
                             <div>
-                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200">
-                                {cab.tag}
-                              </span>
-                              <h4 className="font-bold text-slate-900 text-lg mt-1.5">{cab.cabType}</h4>
-                              <p className="text-[11px] text-slate-500">{cab.modelExamples}</p>
-                            </div>
-
-                            <div className="text-right">
-                              <div className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-                                <Star className="w-3 h-3 fill-current text-emerald-600" />
-                                <span>{cab.driverRating}</span>
+                              <div className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
+                                {cab.cabCategory}
                               </div>
-                              <div className="text-[10px] text-slate-400 mt-0.5">{cab.driverTrips} trips</div>
+                              <h4 className="font-bold text-slate-900 text-base sm:text-lg leading-snug mt-0.5">
+                                {cab.cabType}
+                              </h4>
+                              <p className="text-xs text-slate-500 mt-0.5 truncate">
+                                {cab.modelExamples}
+                              </p>
+                            </div>
+
+                            {/* Points Row: Person Emoji & Baggage Emoji Only */}
+                            <div
+                              data-testid={`cab-card-specs-${cab.id}`}
+                              className="flex flex-wrap items-center gap-4 text-xs sm:text-[13px] font-semibold text-slate-700 py-2.5 border-y border-slate-100"
+                            >
+                              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                                <span aria-hidden="true">👤</span>
+                                <span className="tabular-nums">{cab.seats} Persons</span>
+                              </span>
+                              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                                <span aria-hidden="true">🧳</span>
+                                <span className="tabular-nums">{cab.bags} Bags</span>
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                              <span className="inline-flex items-center gap-1 font-semibold text-slate-700 tabular-nums">
+                                <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500 shrink-0" />
+                                <span>{cab.driverRating.toFixed(2)}</span>
+                                <span className="text-slate-400 font-normal">
+                                  ({cab.driverTrips.toLocaleString()} trips)
+                                </span>
+                              </span>
+                              <span aria-hidden="true" className="text-slate-300">·</span>
+                              <span className="tabular-nums">
+                                {cab.cityCenterMinutes} min to City Centre
+                              </span>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-4 py-3 my-2 border-y border-slate-100 text-xs text-slate-600">
-                            <span className="flex items-center gap-1 font-medium">
-                              <Users className="w-3.5 h-3.5 text-slate-400" /> {cab.seats} Seats
-                            </span>
-                            <span className="flex items-center gap-1 font-medium">
-                              <Luggage className="w-3.5 h-3.5 text-slate-400" /> {cab.bags} Bags
-                            </span>
-                            <span className="flex items-center gap-1 font-medium">
-                              <Zap className="w-3.5 h-3.5 text-emerald-600" /> AC Included
-                            </span>
-                          </div>
-
-                          <ul className="space-y-1.5 text-xs text-slate-600 my-2">
-                            {cab.perks.map((p, idx) => (
-                              <li key={idx} className="flex items-center gap-2">
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                <span>{p}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-
-                        <div className="pt-4 mt-3 border-t border-slate-100 flex items-center justify-between">
-                          <div>
-                            <div className="text-2xl font-black text-slate-900 font-mono">
-                              {formatPrice(cab.priceInr, currency)}
+                          {/* Fare & Book CTA */}
+                          <div className="sm:w-48 md:w-52 shrink-0 p-4 sm:p-5 bg-slate-50/60 border-t sm:border-t-0 sm:border-l border-slate-100 flex sm:flex-col items-center sm:items-end justify-between gap-2">
+                            <div className="sm:text-right">
+                              <div className="text-xl sm:text-2xl font-extrabold text-slate-900 tabular-nums">
+                                {formatPrice(cab.priceInr, currency)}
+                              </div>
+                              <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                                {cab.includedKm} km included · ₹{cab.perKmRate}/km
+                              </div>
                             </div>
-                            <div className="text-[10px] text-slate-400">Includes {cab.includedKm} km · ₹{cab.perKmRate}/km extra</div>
-                          </div>
 
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onSelectFlightOrStayForCheckout({
-                                title: cab.cabType,
-                                code: cab.id,
-                                depTime: 'Pickup: As Scheduled',
-                                arrTime: 'Doorstep Drop',
-                                duration: `${cab.includedKm} km Included`,
-                                priceInr: cab.priceInr,
-                                category: 'cabs',
-                                cabType: cab.cabType,
-                                cabPickupPoint: activeCabPickup,
-                                cabDropPoint: activeCabDrop,
-                                cabPickupMapsUrl: activeCabPickupMapsUrl,
-                                cabDropMapsUrl: activeCabDropMapsUrl,
-                                fromCity: activeCabPickup,
-                                toCity: activeCabDrop,
-                                travelDate: currentDepDate,
-                                pickupTime: currentCabTime,
-                              })
-                            }
-                            className="px-6 py-2.5 rounded-full bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs sm:text-sm shadow-md shadow-sky-600/20 cursor-pointer transition-all active:scale-95"
-                          >
-                            Book Cab
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSelectFlightOrStayForCheckout({
+                                  title: cab.cabType,
+                                  code: cab.id,
+                                  depTime: 'Pickup: As Scheduled',
+                                  arrTime: 'Doorstep Drop',
+                                  duration: `${cab.includedKm} km Included`,
+                                  priceInr: cab.priceInr,
+                                  category: 'cabs',
+                                  cabType: cab.cabType,
+                                  cabPickupPoint: activeCabPickup,
+                                  cabDropPoint: activeCabDrop,
+                                  cabPickupMapsUrl: activeCabPickupMapsUrl,
+                                  cabDropMapsUrl: activeCabDropMapsUrl,
+                                  fromCity: activeCabPickup,
+                                  toCity: activeCabDrop,
+                                  travelDate: currentDepDate,
+                                  pickupTime: currentCabTime,
+                                })
+                              }
+                              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-xs cursor-pointer transition-all active:scale-95 whitespace-nowrap"
+                            >
+                              Book Cab
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -9029,6 +8891,24 @@ export const FlightSearchResultsPage: React.FC<FlightSearchResultsPageProps> = (
           setHotelSelectedPropertyTypes={setHotelSelectedPropertyTypes}
           hotelSelectedAmenities={hotelSelectedAmenities}
           setHotelSelectedAmenities={setHotelSelectedAmenities}
+        />
+      )}
+
+      {/* Slide-Over Cab Filters Side Panel (Opens ONLY on Filters Button Click) */}
+      {currentCategory === 'cabs' && (
+        <CabFiltersDrawer
+          isOpen={isCabFiltersOpen}
+          onClose={() => setIsCabFiltersOpen(false)}
+          onResetFilters={handleResetFilters}
+          currency={currency}
+          matchedCount={processedCabs.length}
+          activeFilterCount={activeCabFilterCount}
+          cabMaxPrice={cabMaxPrice}
+          setCabMaxPrice={setCabMaxPrice}
+          cabSelectedCategories={cabSelectedCategories}
+          setCabSelectedCategories={setCabSelectedCategories}
+          cabMinRating={cabMinRating}
+          setCabMinRating={setCabMinRating}
         />
       )}
     </div>
